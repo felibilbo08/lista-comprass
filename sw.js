@@ -1,5 +1,5 @@
 // Service worker: permite instalar la app y abrirla sin conexión (muestra la última versión cargada)
-const CACHE = 'lista-super-v33';
+const CACHE = 'lista-super-v34';
 // Librerías de otros sitios (Supabase, mapa). Tienen la versión en el link, así que no cambian: se guardan aparte
 const CDN_CACHE = 'lista-super-cdn';
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com'];
