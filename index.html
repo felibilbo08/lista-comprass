@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Lista del súper</title>
+  <meta name="description" content="Lista de compras compartida con tu familia">
+  <meta name="theme-color" content="#16a34a">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <script>
+    // Tema elegido (claro/oscuro) aplicado antes de pintar, para que no parpadee
+    try {
+      var t = localStorage.getItem('theme');
+      if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+    } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="install" class="install" hidden></div>
+  <main id="app"><p class="loading">Cargando…</p></main>
+  <nav id="tabs" class="tabs" hidden></nav>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
