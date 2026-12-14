@@ -24,6 +24,7 @@ const ICON_PATHS = {
   star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3l-5.5 2.9 1-6.2L3 9.6l6.2-.9z"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
   sort: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
   grip: '<path d="M4 8h16M4 12h16M4 16h16"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/>',
@@ -66,7 +67,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -592,13 +593,11 @@ function renderGroup() {
           <div id="suggest" class="suggest" hidden></div>
         </div>
         ${SpeechRec ? '<button type="button" class="btn mic" id="mic" aria-label="Dictar con la voz">' + icon('mic', 20) + '</button>' : ''}
+        <button class="btn primary add-btn" aria-label="Agregar">${icon('plus', 22)}</button>
       </div>
       <div class="row">
-        <input name="quantity" placeholder="Cantidad" maxlength="30" autocomplete="off" class="qty">
-        <select name="category" aria-label="Categoría">
-          ${orderedCategories().map((c) => `<option value="${c.name}" ${c.name === lastCat ? 'selected' : ''}>${c.name}</option>`).join('')}
-        </select>
-        <button class="btn primary">Agregar</button>
+        ${qtyFields({ unit: defaultUnit(lastCat) })}
+        <select name="category" aria-label="Categoría">${categoryOptions(lastCat)}</select>
       </div>
     </form>
 
@@ -626,10 +625,18 @@ function renderGroup() {
     addItem(form);
   };
 
+  // Unidad sugerida: la que se usó la última vez para ese producto, o la típica de la categoría.
+  // Si la persona elige la unidad a mano, se respeta.
+  form.elements.unit.onchange = () => (form.dataset.unitTouched = '1');
+  form.elements.category.onchange = () => suggestUnit(form);
+
   // Sugerencias mientras se escribe, sacadas del historial de la lista
   const nameInput = form.elements.name;
   const suggest = document.getElementById('suggest');
-  nameInput.addEventListener('input', () => renderSuggestions(nameInput.value));
+  nameInput.addEventListener('input', () => {
+    renderSuggestions(nameInput.value);
+    suggestUnit(form);
+  });
   nameInput.addEventListener('focus', () => renderSuggestions(nameInput.value));
   nameInput.addEventListener('blur', () => setTimeout(() => (suggest.hidden = true), 150));
   suggest.onclick = (e) => {
@@ -651,8 +658,68 @@ function renderGroup() {
     const id = e.target.closest('.item')?.dataset.id;
     if (action === 'toggle') toggleItem(id);
     if (action === 'delete') deleteItem(id);
-    if (action === 'note') editNote(id);
+    if (action === 'edit') editItem(id);
   };
+}
+
+// ───────────── Cantidad con unidad ─────────────
+const UNIT_OPTS = [
+  { key: 'u', label: 'unid.' },
+  { key: 'kg', label: 'kg' },
+  { key: 'g', label: 'g' },
+  { key: 'l', label: 'l' },
+  { key: 'ml', label: 'ml' },
+  { key: 'paq', label: 'paq.' },
+  { key: 'docena', label: 'doc.' },
+];
+// Cómo se dice/escribe cada unidad → su clave
+const UNIT_ALIASES = [
+  [/^(kg|kilos?|kgs?)$/i, 'kg'],
+  [/^(g|gr|grs|gramos?)$/i, 'g'],
+  [/^(l|lt|lts|litros?)$/i, 'l'],
+  [/^(ml|cc|mililitros?)$/i, 'ml'],
+  [/^(paq\.?|paquetes?)$/i, 'paq'],
+  [/^(docenas?|maples?)$/i, 'docena'],
+  [/^(u|unid\.?|unidades?)$/i, 'u'],
+];
+const unitKey = (word) => UNIT_ALIASES.find(([re]) => re.test((word || '').trim()))?.[1] ?? null;
+const defaultUnit = (category) => (['Verdulería', 'Carnicería'].includes(category) ? 'kg' : category === 'Bebidas' ? 'l' : 'u');
+
+// "2" + "kg" → "2 kg"; las unidades sueltas van sin texto ("3")
+function formatQty(num, unit) {
+  const n = String(num ?? '').trim();
+  if (!n) return null;
+  if (!unit || unit === 'u') return n;
+  if (unit === 'paq') return `${n} paq.`;
+  if (unit === 'docena') return `${n} ${n === '1' ? 'docena' : 'docenas'}`;
+  return `${n} ${unit}`;
+}
+
+// "2 kg" → { num: '2', unit: 'kg' }; lo que no se entiende queda como texto en el número
+function parseQty(text) {
+  const t = String(text ?? '').trim();
+  const m = t.match(/^(\d+(?:[.,]\d+)?)\s*(.*)$/);
+  if (m) {
+    const unit = m[2] ? unitKey(m[2]) : 'u';
+    if (unit) return { num: m[1], unit };
+  }
+  return { num: t, unit: 'u' };
+}
+
+const categoryOptions = (selected) =>
+  orderedCategories().map((c) => `<option value="${c.name}" ${c.name === selected ? 'selected' : ''}>${c.name}</option>`).join('');
+
+const qtyFields = ({ num = '', unit = 'u' } = {}) => `
+  <input name="qty_num" class="qty-num" inputmode="decimal" placeholder="Cant." maxlength="10" autocomplete="off" value="${esc(num)}" aria-label="Cantidad">
+  <select name="unit" class="unit" aria-label="Unidad">
+    ${UNIT_OPTS.map((u) => `<option value="${u.key}" ${u.key === unit ? 'selected' : ''}>${u.label}</option>`).join('')}
+  </select>`;
+
+function suggestUnit(form) {
+  if (form.dataset.unitTouched) return;
+  const h = state.history.find((x) => normalize(x.name) === normalize(form.elements.name.value.trim()));
+  const fromHistory = h?.quantity ? parseQty(h.quantity).unit : null;
+  form.elements.unit.value = fromHistory || defaultUnit(form.elements.category.value);
 }
 
 // ───────────── Sugerencias ─────────────
@@ -711,32 +778,40 @@ function toggleVoice() {
 }
 
 const UNITS = 'kilos?|kg|gramos?|gr|litros?|lts?|paquetes?|cajas?|docenas?|latas?|botellas?|unidades?|sachets?|bolsas?|potes?|frascos?|atados?|planchas?|maples?';
-const NUMBER_WORDS = { un: '1', una: '1', uno: '1', medio: '1/2', media: '1/2', dos: '2', tres: '3', cuatro: '4', cinco: '5', seis: '6', siete: '7', ocho: '8', nueve: '9', diez: '10', doce: '12' };
+const NUMBER_WORDS = { un: '1', una: '1', uno: '1', medio: '0,5', media: '0,5', dos: '2', tres: '3', cuatro: '4', cinco: '5', seis: '6', siete: '7', ocho: '8', nueve: '9', diez: '10', doce: '12' };
 const SPOKEN = new RegExp(`^(\\d+(?:[.,]\\d+)?|${Object.keys(NUMBER_WORDS).join('|')})\\s+(?:(${UNITS})\\s+)?(?:de\\s+)?(.+)$`, 'i');
 
 function parseSpoken(text) {
   const t = text.trim().replace(/[.¿?¡!]/g, '');
   const m = t.match(SPOKEN);
   let name = t;
-  let quantity = null;
+  let num = null;
+  let unit = null;
   if (m) {
-    const num = NUMBER_WORDS[m[1].toLowerCase()] ?? m[1];
+    const n = NUMBER_WORDS[m[1].toLowerCase()] ?? m[1];
     name = m[3];
     // "una lechuga" no lleva cantidad; "un kilo de pan" sí
-    if (num !== '1' || m[2]) quantity = m[2] ? `${num} ${m[2].toLowerCase()}` : num;
+    if (n !== '1' || m[2]) {
+      num = n;
+      unit = m[2] ? unitKey(m[2]) || 'u' : 'u';
+    }
   }
   name = name.trim();
-  return { name: name.charAt(0).toUpperCase() + name.slice(1), quantity };
+  return { name: name.charAt(0).toUpperCase() + name.slice(1), num, unit };
 }
 
 // Solo completa los campos: la categoría la elige la persona y después toca Agregar
 function fillFromVoice(text) {
   const form = document.getElementById('add-form');
   if (!form) return;
-  const { name, quantity } = parseSpoken(text);
+  const { name, num, unit } = parseSpoken(text);
   if (!name) return toast('No te entendí, probá de nuevo');
   form.elements.name.value = name;
-  if (quantity) form.elements.quantity.value = quantity;
+  if (num) {
+    form.elements.qty_num.value = num;
+    form.elements.unit.value = unit;
+    form.dataset.unitTouched = '1';
+  } else suggestUnit(form);
   form.elements.name.focus();
   renderSuggestions(name);
 }
@@ -932,7 +1007,7 @@ function itemRow(i) {
         ${i.note ? `<span class="note">${icon('note', 13)} ${esc(i.note)}</span>` : ''}
         <span class="meta">${meta}</span>
       </div>
-      <button class="del note-btn" data-action="note" aria-label="${i.note ? 'Editar nota' : 'Agregar nota'}">${icon('note', 18)}</button>
+      <button class="del note-btn" data-action="edit" aria-label="Editar">${icon('note', 18)}</button>
       <button class="del" data-action="delete" aria-label="Borrar">${icon('x', 18)}</button>
     </li>`;
 }
@@ -945,10 +1020,12 @@ async function addItem(form) {
   if (isPending(name)) return toast(`"${name}" ya está en la lista`);
   store.set('lastCategory', f.category);
   form.elements.name.value = '';
-  form.elements.quantity.value = '';
+  form.elements.qty_num.value = '';
+  delete form.dataset.unitTouched;
+  form.elements.unit.value = defaultUnit(f.category);
   form.elements.name.focus();
   document.getElementById('suggest').hidden = true;
-  insertItem({ name, quantity: f.quantity.trim() || null, category: f.category });
+  insertItem({ name, quantity: formatQty(f.qty_num, f.unit), category: f.category });
 }
 
 async function insertItem({ name, quantity, category }) {
@@ -965,20 +1042,63 @@ async function insertItem({ name, quantity, category }) {
   loadHistory(); // el historial se actualiza solo en la base; se trae de nuevo
 }
 
-async function editNote(id) {
+// Ventana centrada propia (la usan los editores que tienen más de un campo)
+function openDialog(label, inner) {
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-backdrop';
+  wrap.innerHTML = `<form class="sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}">${inner}</form>`;
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  function close() {
+    document.removeEventListener('keydown', onKey);
+    wrap.classList.add('closing');
+    setTimeout(() => wrap.remove(), 150);
+  }
+  document.addEventListener('keydown', onKey);
+  wrap.addEventListener('click', (e) => {
+    if (e.target === wrap) close();
+  });
+  wrap.querySelector('[data-cancel]')?.addEventListener('click', close);
+  document.body.append(wrap);
+  return { wrap, form: wrap.querySelector('form'), close };
+}
+
+// Editar un producto ya agregado: nombre, cantidad, categoría y nota
+function editItem(id) {
   const item = state.items.find((i) => i.id === id);
   if (!item) return;
-  const note = await sheet({
-    title: `Nota · ${item.name}`,
-    input: { value: item.note || '', placeholder: 'Escribí una nota', maxlength: 120 },
-    confirmText: 'Guardar',
-    extra: item.note ? { label: 'Quitar nota', value: '' } : null,
-  });
-  if (note === null) return;
-  item.note = note.trim().slice(0, 120) || null;
-  renderList();
-  const { error } = await sb.from('items').update({ note: item.note }).eq('id', id);
-  if (error) { fail(error); loadItems(); }
+  const q = parseQty(item.quantity);
+  const { form, close } = openDialog('Editar producto', `
+    <h2>Editar</h2>
+    <input name="name" required maxlength="100" autocomplete="off" value="${esc(item.name)}" aria-label="Nombre">
+    <div class="row">${qtyFields(item.quantity ? q : { unit: defaultUnit(categoryOf(item)) })}</div>
+    <select name="category" aria-label="Categoría">${categoryOptions(categoryOf(item))}</select>
+    <input name="note" maxlength="120" autocomplete="off" placeholder="Nota" value="${esc(item.note || '')}" aria-label="Nota">
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Cancelar</button>
+      <button class="btn primary">Guardar</button>
+    </div>`);
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(form));
+    const name = f.name.trim();
+    if (!name) return;
+    const dup = visibleItems().some((i) => i.id !== id && !i.checked && normalize(i.name) === normalize(name));
+    if (dup) return toast(`"${name}" ya está en la lista`);
+    const changes = {
+      name,
+      quantity: formatQty(f.qty_num, f.unit),
+      category: f.category,
+      note: f.note.trim().slice(0, 120) || null,
+    };
+    close();
+    Object.assign(item, changes);
+    renderList();
+    const { error } = await sb.from('items').update(changes).eq('id', id);
+    if (error) { fail(error); loadItems(); }
+  };
 }
 
 async function toggleItem(id) {
