@@ -73,7 +73,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 31;
+const APP_VERSION = 32;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -739,10 +739,9 @@ function renderGroup() {
       <button class="btn ghost icon" id="back" aria-label="Volver">${icon('back', 22)}</button>
       <div class="grow">
         <h1 class="title-row"><span id="group-title">${esc(g.name)}</span>${isOwner ? `<button class="link title-edit" id="rename" aria-label="Cambiar nombre">${icon('note', 16)}</button>` : ''}</h1>
-        <div id="members" class="members"></div>
       </div>
       <button class="btn small icon-only" id="history" aria-label="Historial de compras">${icon('history', 18)}</button>
-      <button class="btn small" id="invite">Invitar</button>
+      <button class="btn small" id="members-btn" aria-label="Miembros">${icon('users', 18)}<span id="members-count">${state.members.length || ''}</span></button>
     </header>
 
     <div id="shoppers" class="shoppers" hidden></div>
@@ -782,7 +781,7 @@ function renderGroup() {
     await loadGroups();
     renderGroups();
   };
-  document.getElementById('invite').onclick = invite;
+  document.getElementById('members-btn').onclick = openMembers;
   document.getElementById('leave').onclick = leaveGroup;
   document.getElementById('shop-mode').onclick = () => setShopMode(!state.shopMode);
   document.getElementById('share-wa').onclick = shareWhatsApp;
@@ -791,10 +790,6 @@ function renderGroup() {
   document.getElementById('predict').onclick = onPredictClick;
   document.getElementById('history').onclick = renderPurchases;
   document.getElementById('rename')?.addEventListener('click', renameGroup);
-  document.getElementById('members').onclick = (e) => {
-    const id = e.target.closest('[data-member]')?.dataset.member;
-    if (id) removeMember(id);
-  };
   document.getElementById('mic')?.addEventListener('click', toggleVoice);
 
   const form = document.getElementById('add-form');
@@ -1135,20 +1130,46 @@ function shareWhatsApp() {
   window.open(`https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`, '_blank');
 }
 
+// El botón de arriba muestra cuántos son; los nombres están en el cartel "Miembros"
 function renderMembers() {
-  const el = document.getElementById('members');
-  if (!el) return;
-  // Quien creó la lista puede tocar a otro miembro para sacarlo
-  const canRemove = state.group?.created_by === uid();
-  el.innerHTML = state.members
-    .map((m) => {
-      const label = `${m.role === 'owner' ? icon('star', 12) : ''}${esc(m.id === uid() ? 'Vos' : m.name)}`;
-      return canRemove && m.id !== uid()
-        ? `<button type="button" class="chip chip-member" data-member="${m.id}" aria-label="Sacar a ${esc(m.name)}">${label}</button>`
-        : `<span class="chip" title="${m.role === 'owner' ? 'Creó la lista' : 'Miembro'}">${label}</span>`;
-    })
-    .join('');
+  const count = document.getElementById('members-count');
+  if (count) count.textContent = state.members.length || '';
   renderShoppers();
+}
+
+function openMembers() {
+  const g = state.group;
+  if (!g) return;
+  const isOwner = g.created_by === uid();
+  const rows = state.members.map((m) => `
+    <li class="member-row">
+      <span class="avatar">${esc((m.name || '?').trim().charAt(0).toUpperCase())}</span>
+      <span class="grow">
+        <span class="name">${esc(m.id === uid() ? `${m.name} (vos)` : m.name)}</span>
+        ${m.role === 'owner' ? `<span class="meta">${icon('star', 12)} Creó la lista</span>` : ''}
+      </span>
+      ${isOwner && m.id !== uid() ? `<button type="button" class="link danger" data-member="${m.id}">Sacar</button>` : ''}
+    </li>`).join('');
+  const { form, close } = openDialog('Miembros', `
+    <h2>Miembros</h2>
+    <ul class="member-list">${rows}</ul>
+    <p class="muted center">Código de invitación: <strong class="code">${esc(g.invite_code)}</strong></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Cerrar</button>
+      <button class="btn primary">${icon('plus', 16)} Invitar</button>
+    </div>`);
+  form.classList.add('members-sheet');
+  form.onclick = (e) => {
+    const id = e.target.closest('[data-member]')?.dataset.member;
+    if (!id) return;
+    close();
+    removeMember(id);
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    close();
+    invite();
+  };
 }
 
 // ───────────── Favoritos ─────────────
