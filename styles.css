@@ -190,6 +190,11 @@ label input { color: var(--text); }
 
 /* Sugerencias al escribir */
 .suggest-wrap { position: relative; }
+.name-row { display: flex; gap: 8px; }
+.name-row .suggest-wrap { flex: 1; min-width: 0; }
+.mic { flex: 0 0 auto; padding: 0 14px; font-size: 1.15rem; }
+.mic.listening { background: #ef4444; border-color: #ef4444; animation: listen 1s ease-in-out infinite; }
+@keyframes listen { 50% { transform: scale(1.08); } }
 .suggest {
   position: absolute;
   top: calc(100% + 4px);
@@ -355,6 +360,24 @@ label input { color: var(--text); }
 .tabs button span { font-size: 1.6rem; line-height: 1; filter: grayscale(1); opacity: 0.55; transition: transform 0.15s; }
 .tabs button.active { background: var(--accent-soft); }
 .tabs button.active span { filter: none; opacity: 1; transform: scale(1.1); }
+.tabs button { position: relative; }
+.tabs .dot {
+  position: absolute;
+  top: 7px;
+  left: calc(50% + 10px);
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px var(--card, #fff);
+}
+
+/* Promos por vencer (solo administrador) */
+.expiry summary { cursor: pointer; font-weight: 700; list-style: none; }
+.expiry summary::-webkit-details-marker { display: none; }
+.expiry summary::after { content: ' ▾'; color: var(--muted); }
+.expiry[open] summary::after { content: ' ▴'; }
+.expiry[open] summary { margin-bottom: 4px; }
 
 /* Mapa */
 .map {
