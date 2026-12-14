@@ -104,6 +104,15 @@ input, select {
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--muted); }
 label input { color: var(--text); }
+.pass-wrap { position: relative; display: block; }
+.pass-wrap input { padding-right: 46px; }
+.pass-eye {
+  position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+  width: 42px; height: 40px; border: 0; background: none; color: var(--muted);
+  display: grid; place-items: center; cursor: pointer; border-radius: 8px;
+}
+#pass-msg { color: var(--danger); font-weight: 600; }
+#pass-msg:empty { display: none; }
 
 .btn {
   font: inherit;
