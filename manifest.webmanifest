@@ -2,6 +2,7 @@
   "name": "Lista del súper",
   "short_name": "Súper",
   "description": "Lista de compras compartida con tu familia",
+  "id": "./?app=super",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
