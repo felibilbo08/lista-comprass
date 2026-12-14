@@ -722,3 +722,7 @@ select.unit, .add select.unit { flex: 0 0 72px; width: 72px; padding-left: 8px; 
 .member-row .grow { display: flex; flex-direction: column; }
 .member-row .meta { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: 0.8rem; }
 .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); display: flex; align-items: center; justify-content: center; font-weight: 700; flex: none; }
+/* Pegar / compartir una lista */
+.paste-row { display: flex; flex-direction: column; }
+.paste-row .fav-row { padding-bottom: 6px; }
+.paste-cat { margin: 0 14px 10px 44px; width: calc(100% - 58px); min-height: 38px; padding: 6px 10px; font-size: 0.9rem; }
