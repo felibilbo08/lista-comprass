@@ -506,6 +506,10 @@ select.unit, .add select.unit { flex: 0 0 72px; width: 72px; padding-left: 8px; 
 }
 /* Pin tipo globito: círculo blanco con borde de color y una puntita abajo */
 .pin { width: 42px; height: 53px; cursor: pointer; }
+.maplibregl-popup { z-index: 6000; }
+.map { isolation: isolate; }
+.radius-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.segmented.compact#radius-picker button { font-size: 0.9rem; padding: 8px 14px; }
 .me-dot {
   width: 22px;
   height: 22px;
