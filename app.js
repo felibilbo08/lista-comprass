@@ -75,7 +75,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 36;
+const APP_VERSION = 37;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -2251,13 +2251,19 @@ const pinHtml = (type, hasPromo) => {
   const badge = hasPromo ? '<span class="balloon-badge">%</span>' : '';
   return `<div class="balloon" style="--c:${t.color}"><div class="balloon-head">${t.pin || t.icon}${badge}</div><div class="balloon-tip"></div></div>`;
 };
-const RADIUS = 1500; // metros
+const RADII = [1500, 3000, 5000]; // metros
+const SCAN_ZOOM = 14; // los comercios vienen completos recién en los tiles de zoom 14
 // Los comercios salen de la capa "poi" de los mismos tiles del mapa (no hace falta otro servidor)
 const SHOP_FILTER = ['in', ['get', 'subclass'], ['literal', Object.keys(PLACE_TYPES)]];
 // Mapa vectorial limpio (OpenFreeMap "positron"): solo calles, nombres y agua, sin negocios ni números de casa
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/positron';
 const MAPLIBRE = 'https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min';
-const mapState = { map: null, source: null, markers: {}, overlays: [], pos: null, places: null, fitted: false, filter: 'all' };
+const mapState = { map: null, source: null, markers: {}, overlays: [], pos: null, places: null, filter: 'all',
+  radius: RADII.includes(+store.get('mapRadius')) ? +store.get('mapRadius') : RADII[0],
+  scanMap: null, // mapa invisible que carga toda la zona
+  scanned: 0, // radio ya revisado entero
+  moved: false, // la persona movió el mapa: no reencuadrar
+};
 
 function loadMapLib() {
   if (window.maplibregl) return Promise.resolve();
@@ -2283,7 +2289,14 @@ function clearMarkers() {
   mapState.overlays = [];
 }
 
+function stopScan() {
+  mapState.scanMap?.getContainer().remove();
+  mapState.scanMap?.remove();
+  mapState.scanMap = null;
+}
+
 function destroyMap() {
+  stopScan();
   if (mapState.map) {
     clearMarkers();
     mapState.map.remove();
@@ -2296,6 +2309,7 @@ function setMapStatus(text) {
   if (el) el.textContent = text;
 }
 
+const fmtKm = (m) => `${String(m / 1000).replace('.', ',')} km`;
 const fmtDist = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
 
 function distance(lat1, lon1, lat2, lon2) {
@@ -2313,11 +2327,21 @@ async function renderMap() {
       </div>
       <button class="btn small" id="relocate">${icon('locate', 16)} Actualizar</button>
     </header>
+    <div class="radius-row">
+      <span class="muted">Distancia</span>
+      <div class="segmented compact" id="radius-picker">
+        ${RADII.map((r) => `<button data-radius="${r}" class="${r === mapState.radius ? 'active' : ''}">${fmtKm(r)}</button>`).join('')}
+      </div>
+    </div>
     <div class="chips" id="place-filters"></div>
     <div id="map" class="map"></div>
     <ul id="places" class="places"></ul>`;
 
   document.getElementById('relocate').onclick = () => locate(true);
+  document.getElementById('radius-picker').onclick = (e) => {
+    const r = +e.target.closest('[data-radius]')?.dataset.radius;
+    if (r && r !== mapState.radius) setRadius(r);
+  };
   document.getElementById('place-filters').onclick = (e) => {
     const f = e.target.closest('[data-pf]')?.dataset.pf;
     if (f) {
@@ -2328,7 +2352,8 @@ async function renderMap() {
   document.getElementById('places').onclick = (e) => {
     const id = e.target.closest('[data-place]')?.dataset.place;
     if (!id || e.target.closest('a')) return;
-    const marker = mapState.markers[id];
+    const place = mapState.places.find((p) => p.id === id);
+    const marker = place && mapState.map && pinFor(place);
     // "Ver" (o tocar la fila) lleva al comercio en el mapa de la app; desde su tarjetita se puede abrir Google Maps
     if (marker) {
       document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2352,13 +2377,13 @@ async function renderMap() {
   destroyMap();
   const start = mapState.pos || [-34.6037, -58.3816];
   try {
-    // minZoom 13: alejándose más, todos los pines quedarían amontonados en un punto
+    // minZoom 10: alcanza para ver entero el radio más grande
     mapState.map = new maplibregl.Map({
       container: 'map',
       style: MAP_STYLE,
       center: [start[1], start[0]],
       zoom: mapState.pos ? 15 : 13,
-      minZoom: 13,
+      minZoom: 10,
       maxZoom: 18,
       attributionControl: { compact: true },
     });
@@ -2381,24 +2406,24 @@ async function renderMap() {
     });
   });
   // Cada vez que terminan de cargar tiles nuevos se suman los comercios que traen
-  mapState.map.on('idle', scanShops);
+  mapState.map.on('idle', () => scanShops(mapState.map));
+  mapState.map.on('moveend', drawPins);
+  mapState.map.on('dragstart', () => { mapState.moved = true; });
   locate(false);
 }
 
 function locate(force) {
-  if (!force && mapState.places) return drawPlaces();
+  if (!force && mapState.pos) {
+    if (mapState.places && mapState.scanned === mapState.radius) return drawPlaces();
+    return searchShops();
+  }
   if (!navigator.geolocation) return setMapStatus('Tu navegador no permite usar la ubicación.');
   setMapStatus('Buscando tu ubicación…');
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       mapState.pos = [pos.coords.latitude, pos.coords.longitude];
       mapState.places = null;
-      mapState.fitted = false;
-      // Zoom 14: entra todo el radio de 1,5 km y cargan los tiles que traen los comercios
-      mapState.map?.jumpTo({ center: [mapState.pos[1], mapState.pos[0]], zoom: 14 });
-      drawMe();
-      setMapStatus('Buscando comercios cerca…');
-      scanShops();
+      searchShops();
     },
     (err) => setMapStatus(err.code === 1
       ? 'Necesito permiso de ubicación. Activalo en la configuración del navegador y tocá Actualizar.'
@@ -2407,40 +2432,155 @@ function locate(force) {
   );
 }
 
-// Lee los comercios de los tiles ya cargados y suma los nuevos que estén dentro del radio
-function scanShops() {
+function setRadius(r) {
+  mapState.radius = r;
+  store.set('mapRadius', r);
+  document.querySelectorAll('[data-radius]').forEach((b) => b.classList.toggle('active', +b.dataset.radius === r));
+  if (!mapState.map || !mapState.pos) return;
+  mapState.places = mapState.places?.filter((p) => p.dist <= r) ?? null;
+  searchShops();
+}
+
+// Límites del cuadrado que contiene todo el radio: [oeste, sur, este, norte]
+function radiusBounds() {
+  const [lat, lon] = mapState.pos;
+  const dLat = mapState.radius / 111320;
+  const dLon = dLat / Math.cos((lat * Math.PI) / 180);
+  return [lon - dLon, lat - dLat, lon + dLon, lat + dLat];
+}
+
+// Busca en todo el radio, aunque no entre en la pantalla: un segundo mapa, invisible y en baja
+// resolución, carga de una vez todos los tiles de la zona.
+function searchShops() {
   const map = mapState.map;
-  if (!map || !mapState.pos || !mapState.source || !map.getLayer('shops-data')) return;
+  if (!map || !mapState.pos) return;
+  stopScan();
+  mapState.scanned = 0;
+  mapState.moved = false;
+  const radius = mapState.radius;
+  const [w, s, e, n] = radiusBounds();
+  map.fitBounds([[w, s], [e, n]], { padding: 10, duration: 0 });
+  drawMe();
+  if (mapState.places?.length) drawPlaces();
+  setMapStatus('Buscando comercios cerca…');
+
+  const side = Math.ceil(((e - w) / 360) * 512 * 2 ** SCAN_ZOOM);
+  const box = document.createElement('div');
+  box.style.cssText = `position:fixed;left:-99999px;top:0;width:${side}px;height:${side}px;visibility:hidden;pointer-events:none`;
+  document.body.append(box);
+  let scan;
+  try {
+    scan = new maplibregl.Map({
+      container: box,
+      style: {
+        version: 8,
+        sources: { omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
+        layers: [{ id: 'shops-data', type: 'circle', source: 'omt', 'source-layer': 'poi', filter: SHOP_FILTER, paint: { 'circle-radius': 1, 'circle-opacity': 0 } }],
+      },
+      center: [mapState.pos[1], mapState.pos[0]],
+      zoom: SCAN_ZOOM,
+      pixelRatio: 0.1,
+      interactive: false,
+      attributionControl: false,
+    });
+  } catch {
+    box.remove();
+    return setMapStatus('No pude buscar comercios. Tocá Actualizar para reintentar.');
+  }
+  mapState.scanMap = scan;
+  let failed = false;
+  scan.on('error', () => { failed = true; });
+  const finish = () => {
+    if (mapState.scanMap !== scan) return; // ya empezó otra búsqueda
+    clearTimeout(timer);
+    scanShops(scan, 'omt');
+    stopScan();
+    if (failed && !mapState.places?.length) {
+      setMapStatus('No pude buscar comercios. Revisá tu conexión y tocá Actualizar.');
+      return showMapsFallback();
+    }
+    if (!failed) mapState.scanned = radius;
+    mapState.places ||= [];
+    drawPlaces();
+    if (!mapState.moved) fitPlaces();
+  };
+  const timer = setTimeout(() => { failed = true; finish(); }, 40000);
+  scan.once('idle', finish);
+}
+
+// Suma los comercios de los tiles ya cargados que estén dentro del radio
+function scanShops(map, source = mapState.source) {
+  if (!map || !mapState.pos || !source || !map.getLayer('shops-data')) return;
   const [lat, lon] = mapState.pos;
   const found = new Map((mapState.places || []).map((p) => [p.id, p]));
-  for (const f of map.querySourceFeatures(mapState.source, { sourceLayer: 'poi', filter: SHOP_FILTER })) {
+  const before = found.size;
+  for (const f of map.querySourceFeatures(source, { sourceLayer: 'poi', filter: SHOP_FILTER })) {
     if (f.geometry.type !== 'Point') continue;
     const [plon, plat] = f.geometry.coordinates;
     const type = f.properties.subclass;
     const name = f.properties['name:es'] || f.properties.name || PLACE_TYPES[type].label;
-    // Un mismo comercio puede venir repetido en tiles vecinos
+    const dist = distance(lat, lon, plat, plon);
+    if (dist > mapState.radius) continue;
+    // Un mismo comercio puede venir repetido en tiles vecinos o en otro zoom, corrido unos metros
     const id = `${type}|${name}|${plat.toFixed(4)}|${plon.toFixed(4)}`;
     if (found.has(id)) continue;
-    const dist = distance(lat, lon, plat, plon);
-    if (dist <= RADIUS) found.set(id, { id, type, name, lat: plat, lon: plon, dist });
+    if ([...found.values()].some((p) => p.type === type && p.name === name && distance(p.lat, p.lon, plat, plon) < 25)) continue;
+    found.set(id, { id, type, name, lat: plat, lon: plon, dist });
   }
-
-  const firstTime = !mapState.places;
-  const changed = firstTime || found.size !== mapState.places.length;
+  if (found.size === before) return;
   mapState.places = [...found.values()].sort((a, b) => a.dist - b.dist);
-  if (!changed) return;
   drawPlaces();
-
-  // La primera vez que aparecen comercios, encuadrar para que entren todos
-  if (!mapState.fitted && mapState.places.length) {
-    mapState.fitted = true;
-    const bounds = new maplibregl.LngLatBounds();
-    bounds.extend([lon, lat]);
-    for (const p of mapState.places) bounds.extend([p.lon, p.lat]);
-    map.fitBounds(bounds, { padding: { top: 90, bottom: 20, left: 40, right: 40 }, maxZoom: 16, duration: 0 });
-  }
 }
 
+// Encuadra el mapa para que entren todos los comercios encontrados
+function fitPlaces() {
+  if (!mapState.map || !mapState.places?.length) return;
+  const bounds = new maplibregl.LngLatBounds();
+  bounds.extend([mapState.pos[1], mapState.pos[0]]);
+  for (const p of mapState.places) bounds.extend([p.lon, p.lat]);
+  mapState.map.fitBounds(bounds, { padding: { top: 70, bottom: 20, left: 30, right: 30 }, maxZoom: 16, duration: 0 });
+}
+
+// Pin de un comercio (se crea la primera vez que hace falta)
+function pinFor(p) {
+  if (mapState.markers[p.id]) return mapState.markers[p.id];
+  const el = document.createElement('div');
+  el.className = 'pin';
+  el.innerHTML = pinHtml(p.type, todayPromosFor(p.name).length > 0);
+  el.style.zIndex = Math.max(1, 5000 - Math.round(p.dist)); // los más cercanos quedan arriba
+  return (mapState.markers[p.id] = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+    .setLngLat([p.lon, p.lat])
+    .setPopup(new maplibregl.Popup({ offset: 54, closeButton: true, maxWidth: '260px' }).setHTML(placePopup(p)))
+    .addTo(mapState.map));
+}
+
+// Dibuja solo los pines de la parte visible (puede haber miles en el radio). Con el mapa alejado
+// se taparían entre sí: quedan los más cercanos y el resto va apareciendo al acercar.
+function drawPins() {
+  const map = mapState.map;
+  if (!map || !mapState.places) return;
+  const far = map.getZoom() < 14;
+  const { clientWidth: w, clientHeight: h } = map.getContainer();
+  const kept = [];
+  const keep = new Set();
+  for (const p of mapState.places) {
+    if (mapState.filter !== 'all' && p.type !== mapState.filter) continue;
+    const pt = map.project([p.lon, p.lat]);
+    const open = mapState.markers[p.id]?.getPopup().isOpen();
+    if (!open) {
+      if (pt.x < -30 || pt.x > w + 30 || pt.y < -10 || pt.y > h + 60) continue;
+      if (far && kept.some((k) => Math.abs(k.x - pt.x) < 34 && Math.abs(k.y - pt.y) < 40)) continue;
+    }
+    kept.push(pt);
+    keep.add(p.id);
+    pinFor(p);
+  }
+  for (const [id, marker] of Object.entries(mapState.markers)) {
+    if (keep.has(id)) continue;
+    marker.remove();
+    delete mapState.markers[id];
+  }
+}
 // Plan B: abrir la búsqueda en Google Maps alrededor de la ubicación
 function showMapsFallback() {
   const el = document.getElementById('places');
@@ -2502,21 +2642,13 @@ function drawPlaces() {
 
   clearMarkers();
   drawMe();
-  // Se agregan del más lejano al más cercano, así los cercanos quedan arriba.
-  // Los pines son elementos HTML: tienen siempre el mismo tamaño en pantalla, sin importar el zoom.
-  [...shown].reverse().forEach((p) => {
-    const el = document.createElement('div');
-    el.className = 'pin';
-    el.innerHTML = pinHtml(p.type, todayPromosFor(p.name).length > 0);
-    mapState.markers[p.id] = new maplibregl.Marker({ element: el, anchor: 'bottom' })
-      .setLngLat([p.lon, p.lat])
-      .setPopup(new maplibregl.Popup({ offset: 54, closeButton: true, maxWidth: '260px' }).setHTML(placePopup(p)))
-      .addTo(mapState.map);
-  });
+  drawPins();
 
-  setMapStatus(shown.length
-    ? `${shown.length} a menos de ${fmtDist(RADIUS)} · tocá uno para ver cómo llegar`
-    : `No encontré comercios de este tipo a menos de ${fmtDist(RADIUS)}`);
+  const within = fmtKm(mapState.radius);
+  if (mapState.scanMap) setMapStatus('Buscando comercios cerca…');
+  else setMapStatus(shown.length
+    ? `${shown.length} a menos de ${within} · acercá para ver más`
+    : `No encontré comercios de este tipo a menos de ${within}`);
   if (!shown.length) return showMapsFallback();
 
   document.getElementById('places').innerHTML = shown.slice(0, 20).map((p) => `
