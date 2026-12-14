@@ -24,6 +24,8 @@ const ICON_PATHS = {
   star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3l-5.5 2.9 1-6.2L3 9.6l6.2-.9z"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M3 3l18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3 3.9M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
@@ -73,7 +75,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 34;
+const APP_VERSION = 35;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -322,6 +324,8 @@ const ERRORS = {
   'Email not confirmed': 'Todavía no confirmaste tu email. Revisá tu casilla.',
   'User already registered': 'Ya existe una cuenta con ese email',
   'New password should be different from the old password.': 'Tiene que ser distinta a la anterior',
+  'Password should be at least 6 characters.': 'Tiene que tener al menos 6 caracteres',
+  'Auth session missing!': 'Se cerró tu sesión. Salí y volvé a entrar.',
 };
 function fail(error) {
   console.error(error);
@@ -517,12 +521,13 @@ function renderAuth() {
       <form id="auth-form" class="card stack">
         ${reg ? `<label>Tu nombre<input name="display_name" required maxlength="40" autocomplete="name" placeholder="Así te van a ver los demás"></label>` : ''}
         <label>Email<input name="email" type="email" required autocomplete="email"></label>
-        <label>Contraseña<input name="password" type="password" required minlength="6" autocomplete="${reg ? 'new-password' : 'current-password'}"></label>
+        <label>Contraseña${passInput('password', reg ? 'new-password' : 'current-password')}</label>
         <button class="btn primary" type="submit">${reg ? 'Crear cuenta' : 'Entrar'}</button>
         <button class="link" type="button" id="toggle-auth">${reg ? '¿Ya tenés cuenta? Entrá' : '¿No tenés cuenta? Registrate'}</button>
       </form>
     </div>`;
 
+  bindPassToggles(app);
   document.getElementById('toggle-auth').onclick = () => {
     state.authMode = reg ? 'login' : 'register';
     renderAuth();
@@ -2032,12 +2037,72 @@ function renderSettings() {
     clearLocalData();
     sb.auth.signOut();
   };
-  document.getElementById('change-pass').onclick = async () => {
-    const password = await sheet({ title: 'Nueva contraseña', input: { type: 'password', minlength: 6, maxlength: 72 }, confirmText: 'Guardar' });
-    if (!password) return;
-    const { error } = await sb.auth.updateUser({ password });
-    if (error) fail(error);
-    else toast('Contraseña cambiada');
+  document.getElementById('change-pass').onclick = openChangePassword;
+}
+
+// Campo de contraseña con botón para ver lo que se escribe
+function passInput(name, autocomplete, placeholder = '') {
+  return `<span class="pass-wrap"><input name="${name}" type="password" required minlength="6" maxlength="72" autocomplete="${autocomplete}" placeholder="${esc(placeholder)}" autocapitalize="off" spellcheck="false"><button type="button" class="pass-eye" aria-label="Ver contraseña">${icon('eye', 18)}</button></span>`;
+}
+function bindPassToggles(root) {
+  root.querySelectorAll('.pass-eye').forEach((b) => {
+    b.onclick = () => {
+      const inp = b.previousElementSibling;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      b.innerHTML = icon(show ? 'eyeOff' : 'eye', 18);
+      b.setAttribute('aria-label', show ? 'Ocultar contraseña' : 'Ver contraseña');
+    };
+  });
+}
+
+// Cambiar contraseña: se escribe dos veces, se puede ver, y el gestor de contraseñas
+// del celu (Chrome/Google) se entera de la nueva para no autocompletar la vieja.
+function openChangePassword() {
+  const email = state.session?.user?.email || '';
+  const { wrap, form, close } = openDialog('Cambiar contraseña', `
+    <h2>Cambiar contraseña</h2>
+    <input type="email" name="username" autocomplete="username" value="${esc(email)}" readonly hidden>
+    <label>Nueva contraseña${passInput('pass1', 'new-password', 'Mínimo 6 caracteres')}</label>
+    <label>Repetila${passInput('pass2', 'new-password')}</label>
+    <p class="muted small" id="pass-msg" role="alert"></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Cancelar</button>
+      <button class="btn primary">Guardar</button>
+    </div>`);
+  bindPassToggles(wrap);
+  const msg = wrap.querySelector('#pass-msg');
+  setTimeout(() => form.elements.pass1.focus(), 50);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const p1 = form.elements.pass1.value;
+    const p2 = form.elements.pass2.value;
+    if (p1 !== p2) {
+      msg.textContent = 'Las dos contraseñas no coinciden.';
+      form.elements.pass2.focus();
+      return;
+    }
+    if (!navigator.onLine) {
+      msg.textContent = 'Necesitás conexión para cambiar la contraseña.';
+      return;
+    }
+    const btn = form.querySelector('.btn.primary');
+    btn.disabled = true;
+    msg.textContent = '';
+    const { error } = await sb.auth.updateUser({ password: p1 });
+    btn.disabled = false;
+    if (error) {
+      msg.textContent = ERRORS[error.message] || error.message || 'No se pudo cambiar.';
+      return;
+    }
+    // Actualiza la contraseña guardada en Chrome/Google (si el navegador lo permite)
+    try {
+      if (window.PasswordCredential && email) {
+        await navigator.credentials.store(new PasswordCredential({ id: email, password: p1, name: state.profile?.display_name || email }));
+      }
+    } catch {}
+    close();
+    sheet({ title: 'Contraseña cambiada', message: 'Desde ahora entrás con la nueva. Si el celu te ofrece actualizar la contraseña guardada, tocá "Actualizar".', confirmText: 'Listo', cancelText: 'Cerrar' });
   };
 }
 
