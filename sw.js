@@ -1,5 +1,5 @@
 // Service worker: permite instalar la app y abrirla sin conexión (muestra la última versión cargada)
-const CACHE = 'lista-super-v25';
+const CACHE = 'lista-super-v26';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './config.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (e) => {
