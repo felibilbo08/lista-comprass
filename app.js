@@ -14,7 +14,7 @@ const CATEGORIES = [
   { name: 'Otros', icon: '🛒' },
 ];
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -296,6 +296,8 @@ async function afterAuth() {
   const { data: admin } = await sb.rpc('is_promo_admin');
   state.isAdmin = admin === true;
   state.promos = null;
+  // Al administrador se le marca la pestaña de promos si hay que actualizar alguna
+  if (state.isAdmin) loadPromos().then(renderTabs);
 
   let target = store.get('lastGroup');
   const code = store.get('pendingJoin');
@@ -531,9 +533,12 @@ function renderGroup() {
     </div>
 
     <form id="add-form" class="card add">
-      <div class="suggest-wrap">
-        <input name="name" placeholder="¿Qué hay que comprar?" required maxlength="100" autocomplete="off">
-        <div id="suggest" class="suggest" hidden></div>
+      <div class="name-row">
+        <div class="suggest-wrap">
+          <input name="name" placeholder="¿Qué hay que comprar?" required maxlength="100" autocomplete="off">
+          <div id="suggest" class="suggest" hidden></div>
+        </div>
+        ${SpeechRec ? '<button type="button" class="btn mic" id="mic" aria-label="Agregar con la voz">🎤</button>' : ''}
       </div>
       <div class="row">
         <input name="quantity" placeholder="Cantidad" maxlength="30" autocomplete="off" class="qty">
@@ -559,6 +564,7 @@ function renderGroup() {
   document.getElementById('leave').onclick = leaveGroup;
   document.getElementById('shop-mode').onclick = () => setShopMode(!state.shopMode);
   document.getElementById('share-wa').onclick = shareWhatsApp;
+  document.getElementById('mic')?.addEventListener('click', toggleVoice);
 
   const form = document.getElementById('add-form');
   form.onsubmit = (e) => {
@@ -618,6 +624,70 @@ function renderSuggestions(text) {
 
 function addFromHistory(h) {
   insertItem({ name: h.name, quantity: h.quantity, category: h.category });
+}
+
+// ───────────── Agregar con la voz ─────────────
+// "leche, dos kilos de papa y pan" → 3 productos
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+
+function toggleVoice() {
+  if (recognition) return recognition.stop();
+  const r = new SpeechRec();
+  r.lang = 'es-AR';
+  r.interimResults = false;
+  r.maxAlternatives = 1;
+  recognition = r;
+  document.getElementById('mic')?.classList.add('listening');
+  r.onresult = (e) => addFromVoice(e.results[0][0].transcript);
+  r.onerror = (e) => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Dale permiso al micrófono para usar la voz');
+    else if (e.error === 'no-speech') toast('No te escuché, probá de nuevo');
+    else if (e.error !== 'aborted') toast('No se pudo usar el micrófono');
+  };
+  r.onend = () => {
+    recognition = null;
+    document.getElementById('mic')?.classList.remove('listening');
+  };
+  try {
+    r.start();
+  } catch {
+    r.onend();
+  }
+}
+
+const UNITS = 'kilos?|kg|gramos?|gr|litros?|lts?|paquetes?|cajas?|docenas?|latas?|botellas?|unidades?|sachets?|bolsas?|potes?|frascos?|atados?|planchas?|maples?';
+const NUMBER_WORDS = { un: '1', una: '1', uno: '1', medio: '1/2', media: '1/2', dos: '2', tres: '3', cuatro: '4', cinco: '5', seis: '6', siete: '7', ocho: '8', nueve: '9', diez: '10', doce: '12' };
+const SPOKEN = new RegExp(`^(\\d+(?:[.,]\\d+)?|${Object.keys(NUMBER_WORDS).join('|')})\\s+(?:(${UNITS})\\s+)?(?:de\\s+)?(.+)$`, 'i');
+
+function parseSpoken(text) {
+  const t = text.trim().replace(/[.¿?¡!]/g, '');
+  const m = t.match(SPOKEN);
+  let name = t;
+  let quantity = null;
+  if (m) {
+    const num = NUMBER_WORDS[m[1].toLowerCase()] ?? m[1];
+    name = m[3];
+    // "una lechuga" no lleva cantidad; "un kilo de pan" sí
+    if (num !== '1' || m[2]) quantity = m[2] ? `${num} ${m[2].toLowerCase()}` : num;
+  }
+  name = name.trim();
+  return { name: name.charAt(0).toUpperCase() + name.slice(1), quantity };
+}
+
+async function addFromVoice(text) {
+  const parts = text.split(/\s*,\s*|\s+y\s+|\s+e\s+|\s+más\s+/i).map(parseSpoken).filter((p) => p.name);
+  if (!parts.length) return toast('No te entendí, probá de nuevo');
+  const fallbackCat = document.querySelector('#add-form select[name=category]')?.value || 'Almacén';
+  const added = [];
+  for (const p of parts) {
+    if (isPending(p.name)) continue;
+    // Si ya se compró antes, usa el nombre y la categoría de siempre
+    const h = state.history.find((x) => normalize(x.name) === normalize(p.name));
+    await insertItem({ name: h?.name ?? p.name, quantity: p.quantity, category: h?.category ?? fallbackCat });
+    added.push(h?.name ?? p.name);
+  }
+  toast(added.length ? `Agregado: ${added.join(', ')}` : 'Eso ya estaba en la lista');
 }
 
 // ───────────── Modo súper ─────────────
@@ -856,7 +926,7 @@ function renderTabs() {
   tabs.innerHTML = `
     <button class="${state.tab === 'list' ? 'active' : ''}" data-tab="list" aria-label="Lista de compras"><span>🛒</span></button>
     <button class="${state.tab === 'map' ? 'active' : ''}" data-tab="map" aria-label="Mapa de comercios"><span>🗺️</span></button>
-    <button class="${state.tab === 'promos' ? 'active' : ''}" data-tab="promos" aria-label="Promos y descuentos"><span>🏷️</span></button>
+    <button class="${state.tab === 'promos' ? 'active' : ''}" data-tab="promos" aria-label="Promos y descuentos"><span>🏷️</span>${expiringPromos().length ? '<i class="dot"></i>' : ''}</button>
     <button class="${state.tab === 'settings' ? 'active' : ''}" data-tab="settings" aria-label="Ajustes"><span>⚙️</span></button>`;
 }
 
@@ -1264,11 +1334,36 @@ function chainOf(placeName) {
   return null;
 }
 
-function todayISO() {
+function todayISO(addDays = 0) {
   const d = new Date();
+  d.setDate(d.getDate() + addDays);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 const isActive = (p) => !p.valid_until || p.valid_until >= todayISO();
+
+// Solo para el administrador: promos vencidas o que vencen en los próximos 5 días
+const expiringPromos = () => (state.isAdmin && state.promos ? state.promos : [])
+  .filter((p) => p.valid_until && p.valid_until <= todayISO(5))
+  .sort((a, b) => a.valid_until.localeCompare(b.valid_until));
+
+function renderExpiry() {
+  const el = document.getElementById('promo-expiry');
+  if (!el) return;
+  const list = expiringPromos();
+  el.innerHTML = list.length ? `
+    <details class="card reports expiry">
+      <summary>⏰ ${list.length} ${list.length === 1 ? 'promo vence' : 'promos vencen'} pronto</summary>
+      ${list.map((p) => `
+        <div class="report" data-promo="${p.id}">
+          <span class="name">${esc(chainName(p.chain))} · ${p.percent}% ${esc(p.payment)}</span>
+          <span class="meta">${p.valid_until < todayISO() ? 'Venció' : 'Vence'} el ${fmtDate(p.valid_until)}</span>
+          <div class="promo-actions">
+            <button class="link" data-act="edit">Editar</button>
+            <button class="link danger" data-act="delete">Borrar</button>
+          </div>
+        </div>`).join('')}
+    </details>` : '';
+}
 const promosOn = (chain, day) => (state.promos || [])
   .filter((p) => p.chain === chain && isActive(p) && p.days.includes(day))
   .sort((a, b) => b.percent - a.percent);
@@ -1311,6 +1406,7 @@ async function renderPromos() {
     </header>
     <div class="chips" id="promo-days"></div>
     <div id="promo-editor"></div>
+    <div id="promo-expiry"></div>
     <div id="promo-reports"></div>
     <div id="promo-list" class="stack"><p class="loading">Cargando…</p></div>
     <p class="muted center">Las promos cambian seguido: confirmalas en la app de tu banco o billetera antes de pagar.</p>`;
@@ -1322,7 +1418,7 @@ async function renderPromos() {
     state.promoDay = Number(d);
     renderPromoList();
   };
-  document.getElementById('promo-list').onclick = async (e) => {
+  const onPromoClick = (e) => {
     const act = e.target.closest('[data-act]')?.dataset.act;
     const promo = state.promos?.find((p) => p.id === e.target.closest('[data-promo]')?.dataset.promo);
     if (!act || !promo) return;
@@ -1330,6 +1426,8 @@ async function renderPromos() {
     if (act === 'edit') openPromoEditor(promo);
     if (act === 'delete') deletePromo(promo);
   };
+  document.getElementById('promo-list').onclick = onPromoClick;
+  document.getElementById('promo-expiry').onclick = onPromoClick;
 
   await loadPromos();
   if (state.tab !== 'promos') return;
@@ -1338,6 +1436,8 @@ async function renderPromos() {
 }
 
 function renderPromoList() {
+  renderExpiry();
+  renderTabs();
   const today = new Date().getDay();
   const day = state.promoDay;
   document.getElementById('promo-days').innerHTML = [0, 1, 2, 3, 4, 5, 6].map((i) => {
