@@ -345,8 +345,29 @@ select.unit, .add select.unit { flex: 0 0 72px; width: 72px; padding-left: 8px; 
 .count { background: var(--border); color: var(--text); border-radius: 999px; padding: 0 7px; font-size: 0.75rem; }
 .bought h3 .link { margin-left: auto; text-transform: none; letter-spacing: 0; }
 
-.item { display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 12px; border-top: 1px solid var(--border); }
-.item:first-child { border-top: none; }
+.item { display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 12px; background: var(--card); position: relative; z-index: 1; touch-action: pan-y; }
+
+/* Deslizar: verde con tilde a la derecha, rojo con tacho a la izquierda */
+.swipe-row { position: relative; overflow: hidden; }
+.swipe-row + .swipe-row { border-top: 1px solid var(--border); }
+.swipe-bg { position: absolute; inset: 0; display: none; align-items: center; padding: 0 22px; color: #fff; }
+.swipe-bg-right { background: var(--accent); justify-content: flex-start; }
+.swipe-bg-left { background: var(--danger); justify-content: flex-end; }
+.swipe-row[data-swipe="right"] .swipe-bg-right,
+.swipe-row[data-swipe="left"] .swipe-bg-left { display: flex; }
+.swipe-bg .ic { transition: transform 0.15s; }
+.swipe-row:has(.swipe-ready) .swipe-bg .ic { transform: scale(1.25); }
+.item:not(.swiping) { transition: transform 0.18s ease-out; }
+
+/* Historial de compras */
+.icon-only { padding: 6px 10px; }
+.search { margin: 0 0 4px; }
+#purchases { display: flex; flex-direction: column; gap: 16px; }
+.purchase { display: flex; align-items: center; gap: 10px; padding: 11px 14px; }
+.purchase + .purchase { border-top: 1px solid var(--border); }
+.purchase .ic { color: var(--muted); }
+.purchase-summary { display: flex; flex-direction: column; gap: 2px; }
+.last-buy { margin-top: -8px; }
 .check {
   flex: none;
   width: 28px;
