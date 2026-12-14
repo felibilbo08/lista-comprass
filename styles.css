@@ -688,3 +688,27 @@ select.unit, .add select.unit { flex: 0 0 72px; width: 72px; padding-left: 8px; 
   white-space: nowrap;
 }
 @keyframes pop { from { opacity: 0; transform: translate(-50%, 8px); } }
+
+/* ¿Falta algo? */
+.predict { display: flex; flex-direction: column; gap: 6px; }
+.predict[hidden] { display: none; }
+.predict-title { font-size: 0.8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.predict-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.predict-chips .chip-btn { border-style: dashed; }
+.predict-chips .chip-btn .ic { color: var(--accent); }
+.predict-close { background: none; border: none; color: var(--muted); padding: 6px; cursor: pointer; display: flex; margin-left: auto; }
+
+/* Alguien está comprando ahora */
+.shoppers { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 12px; background: var(--accent-soft); color: var(--text); font-size: 0.9rem; font-weight: 600; }
+.shoppers[hidden] { display: none; }
+.shoppers .ic { color: var(--accent); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; animation: live 1.4s ease-in-out infinite; }
+@keyframes live { 50% { opacity: 0.25; transform: scale(0.7); } }
+
+/* Festejo */
+.celebrate { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; background: var(--backdrop); animation: fade 0.2s; cursor: pointer; }
+.celebrate.closing { opacity: 0; transition: opacity 0.25s; }
+.celebrate canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1; }
+.celebrate-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 34px; border-radius: 22px; background: var(--card); color: var(--text); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.3); animation: pop-in 0.25s ease-out; text-align: center; }
+.celebrate-card strong { font-size: 1.25rem; }
+.celebrate-icon { color: var(--accent); display: flex; }
