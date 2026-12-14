@@ -73,7 +73,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 33;
+const APP_VERSION = 34;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -346,9 +346,10 @@ const joinParam = urlParams.get('join');
 if (joinParam) store.set('pendingJoin', joinParam.toUpperCase());
 // Texto compartido desde otra app (WhatsApp → Compartir → Súper) y atajos del ícono ("Agregar", "Modo súper")
 const sharedText = ['title', 'text', 'url'].map((k) => urlParams.get(k)).filter(Boolean).join('\n');
-if (urlParams.has('share') && sharedText) store.set('pendingShare', sharedText);
+const isShare = ['share', 'title', 'text', 'url'].some((k) => urlParams.has(k));
+if (sharedText) store.set('pendingShare', sharedText);
 if (urlParams.get('action')) store.set('pendingAction', urlParams.get('action'));
-if (joinParam || urlParams.has('share') || urlParams.has('action')) history.replaceState(null, '', location.pathname);
+if (joinParam || isShare || urlParams.has('action')) history.replaceState(null, '', location.pathname.replace(/index\.html$/, ''));
 
 let currentUid; // undefined hasta el primer evento, así siempre se renderiza algo
 sb.auth.onAuthStateChange((_event, session) => {
