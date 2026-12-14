@@ -104,6 +104,8 @@ input, select {
 input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--muted); }
 label input { color: var(--text); }
+.sheet [data-step][hidden] { display: none; }
+.sheet .link { align-self: flex-start; }
 .pass-wrap { position: relative; display: block; }
 .pass-wrap input { padding-right: 46px; }
 .pass-eye {
