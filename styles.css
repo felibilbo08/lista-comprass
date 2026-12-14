@@ -137,6 +137,25 @@ h2 .ic { color: var(--muted); }
 .reports h2 .ic, .expiry summary .ic { color: #f59e0b; }
 .segmented.compact button { display: flex; align-items: center; justify-content: center; }
 .popup-promos-title { display: flex; align-items: center; gap: 5px; }
+
+/* Orden del súper */
+.sort-sheet { max-height: 88vh; overflow-y: auto; }
+.sort-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.sort-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 4px 4px 14px;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  transition: background 0.15s, box-shadow 0.15s;
+}
+.sort-list li:first-child { border-top: none; }
+.sort-list li .ic { color: var(--muted); }
+.sort-list li.dragging { background: var(--accent-soft); box-shadow: var(--shadow-strong); position: relative; z-index: 1; }
+.grip { display: flex; padding: 10px 12px; color: var(--muted); cursor: grab; touch-action: none; user-select: none; }
+.dragging .grip { cursor: grabbing; color: var(--accent); }
+.shop-mode #sort-cats { display: none; }
 .btn:disabled { opacity: 0.6; cursor: default; }
 
 .link {
