@@ -25,6 +25,9 @@ const ICON_PATHS = {
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/>',
   cloudOff: '<path d="M3 3l18 18"/><path d="M8.5 8.6A5 5 0 0 0 7 18h10c.6 0 1.2-.1 1.7-.3M11 6.1a5.5 5.5 0 0 1 6.6 4A3.8 3.8 0 0 1 21 14c0 .9-.3 1.7-.8 2.3"/>',
   refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.4L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.4L20 16"/><path d="M20 21v-5h-5"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
@@ -70,7 +73,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -733,6 +736,7 @@ function renderGroup() {
         <h1 class="title-row"><span id="group-title">${esc(g.name)}</span>${isOwner ? `<button class="link title-edit" id="rename" aria-label="Cambiar nombre">${icon('note', 16)}</button>` : ''}</h1>
         <div id="members" class="members"></div>
       </div>
+      <button class="btn small icon-only" id="history" aria-label="Historial de compras">${icon('history', 18)}</button>
       <button class="btn small" id="invite">Invitar</button>
     </header>
 
@@ -775,6 +779,7 @@ function renderGroup() {
   document.getElementById('share-wa').onclick = shareWhatsApp;
   document.getElementById('sort-cats').onclick = openSortDialog;
   document.getElementById('favs').onclick = openFavorites;
+  document.getElementById('history').onclick = renderPurchases;
   document.getElementById('rename')?.addEventListener('click', renameGroup);
   document.getElementById('members').onclick = (e) => {
     const id = e.target.closest('[data-member]')?.dataset.member;
@@ -809,7 +814,9 @@ function renderGroup() {
     fillFromHistory(form, h);
   };
 
+  enableSwipe(document.getElementById('list'));
   document.getElementById('list').onclick = (e) => {
+    if (Date.now() < swipeClickBlock) return; // el toque que termina un deslizamiento no cuenta
     if (e.target.closest('#clear-done')) return clearDone();
     const filter = e.target.closest('[data-filter]')?.dataset.filter;
     if (filter) {
@@ -1177,6 +1184,108 @@ function openFavorites() {
   };
 }
 
+// ───────────── Historial de compras ─────────────
+const DAY_MS = 86400000;
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+function daysAgoText(iso) {
+  const days = Math.round((startOfDay(new Date()) - startOfDay(new Date(iso))) / DAY_MS);
+  if (days <= 0) return 'hoy';
+  if (days === 1) return 'ayer';
+  if (days < 30) return `hace ${days} días`;
+  const months = Math.round(days / 30);
+  return months === 1 ? 'hace un mes' : `hace ${months} meses`;
+}
+function dayTitle(iso) {
+  const d = new Date(iso);
+  const days = Math.round((startOfDay(new Date()) - startOfDay(d)) / DAY_MS);
+  if (days === 0) return 'Hoy';
+  if (days === 1) return 'Ayer';
+  const text = d.toLocaleDateString('es-AR', { weekday: 'long', day: 'numeric', month: 'long' });
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+async function loadPurchases(gid) {
+  const since = new Date(Date.now() - 90 * DAY_MS).toISOString();
+  const { data, error } = await sb
+    .from('purchases')
+    .select('*')
+    .eq('group_id', gid)
+    .gte('bought_at', since)
+    .order('bought_at', { ascending: false })
+    .limit(500);
+  if (!error) {
+    cacheSet(`purchases:${gid}`, data);
+    return data;
+  }
+  if (!isNetworkError(error)) fail(error);
+  return cacheGet(`purchases:${gid}`);
+}
+
+// Pantalla con lo comprado en los últimos 3 meses, agrupado por día. Se puede buscar un producto.
+async function renderPurchases() {
+  const g = state.group;
+  if (!g) return;
+  setShopMode(false);
+  window.scrollTo(0, 0);
+  app.innerHTML = `
+    <header class="top">
+      <button class="btn ghost icon" id="back" aria-label="Volver">${icon('back', 22)}</button>
+      <div class="grow">
+        <h1>Historial</h1>
+        <p class="muted">${esc(g.name)}</p>
+      </div>
+    </header>
+    <input id="purchase-search" placeholder="Buscar un producto" autocomplete="off" class="search">
+    <div id="purchases"><p class="loading">Cargando…</p></div>`;
+  document.getElementById('back').onclick = () => {
+    renderGroup();
+    renderMembers();
+    renderList();
+  };
+
+  const data = await loadPurchases(g.id);
+  if (state.group?.id !== g.id || !document.getElementById('purchases')) return;
+  const draw = () => {
+    const el = document.getElementById('purchases');
+    if (!el) return;
+    if (!data) {
+      el.innerHTML = `<div class="empty">${icon('cloudOff', 18)} Sin conexión</div>`;
+      return;
+    }
+    const q = normalize(document.getElementById('purchase-search').value.trim());
+    const rows = q ? data.filter((p) => normalize(p.name).includes(q)) : data;
+    if (!rows.length) {
+      el.innerHTML = `<div class="empty">${q ? 'No se compró en los últimos 3 meses' : 'Todavía no hay compras. Aparecen acá cuando se tacha algo de la lista.'}</div>`;
+      return;
+    }
+    // Al buscar, arriba: cuándo fue la última vez y cuántas veces se compró
+    const summary = q ? `
+      <div class="card purchase-summary">
+        <strong>${esc(rows[0].name)}</strong>
+        <span class="muted">Última vez ${daysAgoText(rows[0].bought_at)} · ${rows.length} ${rows.length === 1 ? 'vez' : 'veces'} en 3 meses</span>
+      </div>` : '';
+    const days = [];
+    for (const p of rows) {
+      const title = dayTitle(p.bought_at);
+      if (days.at(-1)?.title !== title) days.push({ title, items: [] });
+      days.at(-1).items.push(p);
+    }
+    el.innerHTML = summary + days.map((d) => `
+      <section class="cat">
+        <h3>${esc(d.title)} <span class="count">${d.items.length}</span></h3>
+        <ul>${d.items.map((p) => `
+          <li class="purchase">
+            ${catIcon(p.category, 16)}
+            <span class="grow">${esc(p.name)}${p.quantity ? ` <span class="qty-tag">${esc(p.quantity)}</span>` : ''}</span>
+            <span class="meta">${esc(nameOf(p.bought_by))}</span>
+          </li>`).join('')}
+        </ul>
+      </section>`).join('');
+  };
+  document.getElementById('purchase-search').oninput = draw;
+  draw();
+}
+
 // ───────────── Nombre de la lista y miembros (solo quien la creó) ─────────────
 async function renameGroup() {
   const g = state.group;
@@ -1245,17 +1354,85 @@ function renderList() {
 
 function itemRow(i) {
   const meta = i.checked ? `comprado por ${esc(nameOf(i.checked_by))}` : `agregado por ${esc(nameOf(i.added_by))}`;
+  // Detrás de cada producto: verde con tilde (deslizar a la derecha) y rojo con tacho (a la izquierda)
   return `
-    <li class="item ${i.checked ? 'checked' : ''}" data-id="${i.id}">
-      <button class="check" data-action="toggle" aria-label="${i.checked ? 'Desmarcar' : 'Marcar como comprado'}">${i.checked ? icon('check', 16) : ''}</button>
-      <div class="info" data-action="toggle">
-        <span class="name">${esc(i.name)}${i.quantity ? ` <span class="qty-tag">${esc(i.quantity)}</span>` : ''}</span>
-        ${i.note ? `<span class="note">${icon('note', 13)} ${esc(i.note)}</span>` : ''}
-        <span class="meta">${meta}</span>
+    <li class="swipe-row">
+      <span class="swipe-bg swipe-bg-right">${icon(i.checked ? 'undo' : 'check', 22)}</span>
+      <span class="swipe-bg swipe-bg-left">${icon('trash', 22)}</span>
+      <div class="item ${i.checked ? 'checked' : ''}" data-id="${i.id}">
+        <button class="check" data-action="toggle" aria-label="${i.checked ? 'Desmarcar' : 'Marcar como comprado'}">${i.checked ? icon('check', 16) : ''}</button>
+        <div class="info" data-action="toggle">
+          <span class="name">${esc(i.name)}${i.quantity ? ` <span class="qty-tag">${esc(i.quantity)}</span>` : ''}</span>
+          ${i.note ? `<span class="note">${icon('note', 13)} ${esc(i.note)}</span>` : ''}
+          <span class="meta">${meta}</span>
+        </div>
+        <button class="del note-btn" data-action="edit" aria-label="Editar">${icon('note', 18)}</button>
+        <button class="del" data-action="delete" aria-label="Borrar">${icon('x', 18)}</button>
       </div>
-      <button class="del note-btn" data-action="edit" aria-label="Editar">${icon('note', 18)}</button>
-      <button class="del" data-action="delete" aria-label="Borrar">${icon('x', 18)}</button>
     </li>`;
+}
+
+// ───────────── Deslizar: derecha = comprado, izquierda = borrar ─────────────
+const SWIPE_AT = 90; // píxeles que hay que deslizar para que cuente
+let swipeClickBlock = 0;
+
+function enableSwipe(listEl) {
+  let s = null;
+  const reset = (row) => {
+    row.style.transform = '';
+    row.parentElement.removeAttribute('data-swipe');
+    row.classList.remove('swiping', 'swipe-ready');
+  };
+  listEl.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' || e.button > 0) return;
+    const row = e.target.closest('.item');
+    if (!row) return;
+    s = { row, id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, active: false };
+  });
+  listEl.addEventListener('pointermove', (e) => {
+    if (!s || e.pointerId !== s.id) return;
+    const dx = e.clientX - s.x;
+    const dy = e.clientY - s.y;
+    if (!s.active) {
+      // Si el dedo va más para arriba/abajo que para el costado, es scroll: no se toca
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return (s = null);
+      if (Math.abs(dx) < 12) return;
+      s.active = true;
+      s.row.classList.add('swiping');
+      try { s.row.setPointerCapture(e.pointerId); } catch {}
+    }
+    // En modo súper no se borra deslizando
+    const x = state.shopMode ? Math.max(0, dx) : dx;
+    s.dx = x;
+    s.row.style.transform = `translateX(${x}px)`;
+    s.row.parentElement.dataset.swipe = x > 0 ? 'right' : x < 0 ? 'left' : '';
+    const ready = Math.abs(x) >= SWIPE_AT;
+    if (ready && !s.row.classList.contains('swipe-ready')) navigator.vibrate?.(8);
+    s.row.classList.toggle('swipe-ready', ready);
+  });
+  const end = () => {
+    if (!s) return;
+    const { row, dx, active } = s;
+    s = null;
+    if (!active) return;
+    swipeClickBlock = Date.now() + 400;
+    const id = row.dataset.id;
+    if (dx >= SWIPE_AT) {
+      reset(row);
+      toggleItem(id);
+    } else if (dx <= -SWIPE_AT) {
+      row.classList.remove('swiping');
+      row.style.transform = 'translateX(-110%)';
+      setTimeout(() => deleteItem(id), 160);
+    } else {
+      reset(row);
+    }
+  };
+  listEl.addEventListener('pointerup', end);
+  listEl.addEventListener('pointercancel', () => {
+    if (s?.active) reset(s.row);
+    s = null;
+  });
 }
 
 // ───────────── Acciones sobre productos ─────────────
@@ -1320,6 +1497,7 @@ function editItem(id) {
       <h2>Editar</h2>
       <button type="button" class="star-btn ${wasFav ? 'on' : ''}" aria-pressed="${wasFav}" aria-label="Favorito">${icon('star', 24)}</button>
     </div>
+    <p class="muted last-buy" id="last-buy" hidden></p>
     <input name="name" required maxlength="100" autocomplete="off" value="${esc(item.name)}" aria-label="Nombre">
     <div class="row">${qtyFields(item.quantity ? q : { unit: defaultUnit(categoryOf(item)) })}</div>
     <select name="category" aria-label="Categoría">${categoryOptions(categoryOf(item))}</select>
@@ -1328,6 +1506,20 @@ function editItem(id) {
       <button type="button" class="btn" data-cancel>Cancelar</button>
       <button class="btn primary">Guardar</button>
     </div>`);
+
+  // "Última compra: hace 12 días" (si hay señal)
+  sb.from('purchases')
+    .select('bought_at')
+    .eq('group_id', state.group.id)
+    .ilike('name', oldName.replace(/[%_\\]/g, '\\$&'))
+    .order('bought_at', { ascending: false })
+    .limit(1)
+    .then(({ data }) => {
+      const el = form.querySelector('#last-buy');
+      if (!el || !data?.length) return;
+      el.textContent = `Última compra: ${daysAgoText(data[0].bought_at)}`;
+      el.hidden = false;
+    });
 
   const star = form.querySelector('.star-btn');
   star.onclick = () => {
