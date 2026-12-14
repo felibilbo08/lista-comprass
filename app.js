@@ -73,7 +73,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 30;
+const APP_VERSION = 31;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -173,6 +173,7 @@ async function sync() {
   if (synced && state.group) {
     loadItems();
     loadHistory();
+    refreshPurchases();
   }
 }
 
@@ -650,7 +651,8 @@ async function openGroup(id) {
     renderList();
   }
   subscribe(id);
-  await Promise.all([loadItems(), loadMembers(), loadHistory()]);
+  state.purchases = cacheGet(`purchases:${id}`) || [];
+  await Promise.all([loadItems(), loadMembers(), loadHistory(), refreshPurchases()]);
 }
 
 async function loadHistory() {
@@ -711,10 +713,13 @@ async function loadMembers() {
 function subscribe(gid) {
   unsubscribe();
   state.channel = sb
-    .channel(`group-${gid}`)
+    .channel(`group-${gid}`, { config: { presence: { key: uid() } } })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'items', filter: `group_id=eq.${gid}` }, debounce(loadItems, 150))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'group_members', filter: `group_id=eq.${gid}` }, debounce(loadMembers, 150))
-    .subscribe();
+    .on('presence', { event: 'sync' }, renderShoppers)
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') trackPresence();
+    });
 }
 
 function unsubscribe() {
@@ -740,6 +745,8 @@ function renderGroup() {
       <button class="btn small" id="invite">Invitar</button>
     </header>
 
+    <div id="shoppers" class="shoppers" hidden></div>
+
     <div class="group-actions">
       <button class="btn small" id="shop-mode">${icon('cart', 16)} Modo súper</button>
       <button class="btn small" id="favs">${icon('star', 16)} Favoritos</button>
@@ -762,6 +769,8 @@ function renderGroup() {
       </div>
     </form>
 
+    <div id="predict" class="predict" hidden></div>
+
     <div id="list"><p class="loading">Cargando…</p></div>
 
     <footer class="group-foot">
@@ -779,6 +788,7 @@ function renderGroup() {
   document.getElementById('share-wa').onclick = shareWhatsApp;
   document.getElementById('sort-cats').onclick = openSortDialog;
   document.getElementById('favs').onclick = openFavorites;
+  document.getElementById('predict').onclick = onPredictClick;
   document.getElementById('history').onclick = renderPurchases;
   document.getElementById('rename')?.addEventListener('click', renameGroup);
   document.getElementById('members').onclick = (e) => {
@@ -1011,9 +1021,11 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function setShopMode(on) {
+  const changed = state.shopMode !== on;
   state.shopMode = on;
   app.classList.toggle('shop-mode', on);
   keepScreenOn(on);
+  if (changed) trackPresence(); // avisa a la familia que está (o ya no está) en el súper
   const btn = document.getElementById('shop-mode');
   if (btn) {
     btn.innerHTML = on ? `${icon('check', 16)} Salir del modo súper` : `${icon('cart', 16)} Modo súper`;
@@ -1136,6 +1148,7 @@ function renderMembers() {
         : `<span class="chip" title="${m.role === 'owner' ? 'Creó la lista' : 'Miembro'}">${label}</span>`;
     })
     .join('');
+  renderShoppers();
 }
 
 // ───────────── Favoritos ─────────────
@@ -1286,6 +1299,155 @@ async function renderPurchases() {
   draw();
 }
 
+// ───────────── "¿Falta algo?": lo que se está por terminar ─────────────
+// Con el historial de compras calcula cada cuántos días se compra cada cosa (hacen falta 3 compras
+// en días distintos). Si ya pasó ese tiempo y no está en la lista, lo sugiere. Tocar solo completa el formulario.
+async function refreshPurchases() {
+  const gid = state.group?.id;
+  if (!gid) return;
+  const data = await loadPurchases(gid);
+  if (state.group?.id !== gid || !data) return;
+  state.purchases = data;
+  renderPredict();
+}
+
+function predictions() {
+  const byName = new Map();
+  for (const p of state.purchases || []) {
+    const key = normalize(p.name);
+    if (!byName.has(key)) byName.set(key, { p, days: new Set() }); // la primera es la más reciente
+    byName.get(key).days.add(startOfDay(new Date(p.bought_at)));
+  }
+  const today = startOfDay(new Date());
+  const out = [];
+  for (const { p, days } of byName.values()) {
+    const d = [...days].sort((a, b) => a - b);
+    if (d.length < 3) continue;
+    const gaps = d.slice(1).map((x, i) => (x - d[i]) / DAY_MS).sort((a, b) => a - b);
+    const every = gaps[Math.floor(gaps.length / 2)]; // la mediana: no se deja llevar por una compra rara
+    const since = (today - d.at(-1)) / DAY_MS;
+    if (every >= 2 && since >= every * 0.9 && since <= every * 4 && !isPending(p.name)) out.push({ p, ratio: since / every });
+  }
+  return out.sort((a, b) => b.ratio - a.ratio).slice(0, 4).map((x) => x.p);
+}
+
+function renderPredict() {
+  const el = document.getElementById('predict');
+  if (!el) return;
+  const gid = state.group?.id;
+  const list = store.get(`predictHidden:${gid}`) === todayISO() ? [] : predictions();
+  el.hidden = !list.length;
+  if (!list.length) return (el.innerHTML = '');
+  el.innerHTML = `
+    <span class="predict-title">¿Falta algo?</span>
+    <div class="predict-chips">
+      ${list.map((p) => `<button type="button" class="chip-btn" data-predict="${esc(p.name)}">${icon('plus', 14)} ${esc(p.name)}</button>`).join('')}
+      <button type="button" class="predict-close" data-predict-hide aria-label="Ocultar por hoy">${icon('x', 16)}</button>
+    </div>`;
+}
+
+function onPredictClick(e) {
+  if (e.target.closest('[data-predict-hide]')) {
+    store.set(`predictHidden:${state.group.id}`, todayISO());
+    return renderPredict();
+  }
+  const name = e.target.closest('[data-predict]')?.dataset.predict;
+  if (!name) return;
+  const p = state.purchases.find((x) => x.name === name);
+  const h = state.history.find((x) => normalize(x.name) === normalize(name)) || { name, category: p?.category, quantity: p?.quantity };
+  const form = document.getElementById('add-form');
+  if (!form) return;
+  fillFromHistory(form, h);
+  form.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+// ───────────── "Mamá está comprando ahora" ─────────────
+// Cada uno avisa por el canal en vivo de la lista si tiene el modo súper prendido. No es una notificación:
+// solo lo ve quien tiene la app abierta en esa lista.
+function trackPresence() {
+  state.channel?.track({ shopping: !!state.shopMode, name: state.profile?.display_name || '' }).catch?.(() => {});
+}
+
+function renderShoppers() {
+  const el = document.getElementById('shoppers');
+  if (!el || !state.channel) return;
+  const ps = state.channel.presenceState();
+  const names = Object.entries(ps)
+    .filter(([key, metas]) => key !== uid() && metas.some((m) => m.shopping))
+    .map(([key, metas]) => state.members.find((m) => m.id === key)?.name || metas[0]?.name || 'Alguien');
+  el.hidden = !names.length;
+  el.innerHTML = names.length
+    ? `<span class="live-dot"></span>${icon('cart', 16)} <span>${esc(names.join(' y '))} ${names.length > 1 ? 'están' : 'está'} comprando ahora</span>`
+    : '';
+}
+
+// ───────────── Festejo al terminar la compra ─────────────
+function celebrate() {
+  const done = visibleItems().filter((i) => i.checked);
+  const firstCheck = Math.min(...done.map((i) => new Date(i.checked_at).getTime()).filter(Boolean));
+  const mins = Math.round((Date.now() - firstCheck) / 60000);
+  const summary = [`${done.length} productos`];
+  if (mins >= 2 && mins <= 180) summary.push(`${mins} minutos`);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'celebrate';
+  wrap.innerHTML = `
+    <canvas></canvas>
+    <div class="celebrate-card">
+      <span class="celebrate-icon">${icon('checkCircle', 40)}</span>
+      <strong>¡Compra terminada!</strong>
+      <span class="muted">${summary.join(' · ')}</span>
+    </div>`;
+  document.body.append(wrap);
+  navigator.vibrate?.([30, 60, 30]);
+  const close = () => {
+    wrap.classList.add('closing');
+    setTimeout(() => wrap.remove(), 250);
+  };
+  wrap.onclick = close;
+  setTimeout(close, 3200);
+
+  // Papelitos (si el celular no tiene pedido "reducir movimiento")
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const canvas = wrap.querySelector('canvas');
+  const ctx = canvas.getContext('2d');
+  const dpr = devicePixelRatio || 1;
+  canvas.width = innerWidth * dpr;
+  canvas.height = innerHeight * dpr;
+  ctx.scale(dpr, dpr);
+  const colors = ['#22c55e', '#f59e0b', '#3b82f6', '#ef4444', '#a855f7', '#14b8a6'];
+  const bits = Array.from({ length: 140 }, () => ({
+    x: innerWidth / 2 + (Math.random() - 0.5) * 80,
+    y: innerHeight * 0.45,
+    vx: (Math.random() - 0.5) * 14,
+    vy: -Math.random() * 16 - 6,
+    w: 6 + Math.random() * 6,
+    h: 4 + Math.random() * 4,
+    r: Math.random() * Math.PI,
+    vr: (Math.random() - 0.5) * 0.3,
+    c: colors[(Math.random() * colors.length) | 0],
+  }));
+  const start = performance.now();
+  (function frame(now) {
+    if (!wrap.isConnected || now - start > 3000) return;
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    for (const b of bits) {
+      b.vy += 0.45;
+      b.vx *= 0.99;
+      b.x += b.vx;
+      b.y += b.vy;
+      b.r += b.vr;
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(b.r);
+      ctx.fillStyle = b.c;
+      ctx.fillRect(-b.w / 2, -b.h / 2, b.w, b.h);
+      ctx.restore();
+    }
+    requestAnimationFrame(frame);
+  })(start);
+}
+
 // ───────────── Nombre de la lista y miembros (solo quien la creó) ─────────────
 async function renameGroup() {
   const g = state.group;
@@ -1313,6 +1475,7 @@ async function removeMember(memberId) {
 function renderList() {
   const el = document.getElementById('list');
   if (!el) return;
+  renderPredict(); // lo que ya está en la lista no se sugiere
   const items = visibleItems();
   if (!items.length) {
     el.innerHTML = `<div class="empty">La lista está vacía.<br>¡Agregá lo primero que falte en casa!</div>`;
@@ -1574,6 +1737,9 @@ async function toggleItem(id) {
   Object.assign(item, local);
   renderList();
   queue({ op: 'update', id, changes: { checked }, local });
+  // Si con esto se tachó lo último de la lista (y eran 2 o más cosas): festejo
+  const items = visibleItems();
+  if (checked && items.length >= 2 && items.every((i) => i.checked)) celebrate();
 }
 
 // Se oculta enseguida y se borra a los 5 segundos, salvo que toquen "Deshacer"
