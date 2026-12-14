@@ -668,11 +668,12 @@ div.set-row { cursor: default; }
 button.set-row:active { background: var(--bg); }
 .set-row > .ic { color: var(--muted); }
 .set-label { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.set-label small { display: block; color: var(--muted); font-size: 0.8rem; line-height: 1.3; }
 .set-value { flex: 0 1 auto; max-width: 50%; text-align: right; color: var(--muted); font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .set-value strong { color: var(--accent); font-weight: 600; }
 label.set-row .set-label { flex: 1 1 0; max-width: none; }
-.set-row .set-select { flex: none; width: auto; min-height: 38px; padding: 6px 8px; font-size: 0.9rem; color: var(--text); }
+.radius-opt { display: flex; flex-direction: column; gap: 6px; font-size: 0.9rem; color: var(--muted); }
+.radius-opt .segmented button { min-height: 44px; font-size: 0.95rem; }
+.radius-opt .segmented button.active { background: var(--accent); color: var(--accent-text); }
 .set-row.danger, .set-row.danger > .ic { color: var(--danger); }
 .set-row.danger { font-weight: 600; }
 .switch {
