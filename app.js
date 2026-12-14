@@ -78,7 +78,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 38;
+const APP_VERSION = 39;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -2018,15 +2018,15 @@ const settingLink = (id, ic, label, value = '', attrs = '') => `
     ${ic ? icon(ic, 20) : ''}<span class="set-label">${label}</span>
     <span class="set-value">${value}</span>${icon('chevron', 16)}
   </button>`;
-const settingToggle = (key, ic, label, hint) => `
+const settingToggle = (key, ic, label) => `
   <label class="set-row">
-    ${icon(ic, 20)}<span class="set-label">${label}<small>${hint}</small></span>
+    ${icon(ic, 20)}<span class="set-label">${label}</span>
     <input type="checkbox" class="switch" role="switch" data-pref="${key}" ${pref(key) ? 'checked' : ''}>
   </label>`;
 
 function renderSettings() {
   const name = state.profile?.display_name || '';
-  const radius = store.get('mapRadiusPref') || '';
+  const radiusText = () => (knowsNetwork() ? `${fmtKm(radiusFor('wifi'))} / ${fmtKm(radiusFor('data'))}` : fmtKm(defaultRadius()));
   app.innerHTML = `
     <header class="top"><h1>Ajustes</h1></header>
 
@@ -2055,16 +2055,10 @@ function renderSettings() {
               <button class="${t.key === currentTheme() ? 'active' : ''}" data-theme-opt="${t.key}" aria-label="${t.label}" title="${t.label}">${t.icon}</button>`).join('')}
           </div>
         </div>
-        <label class="set-row">
-          ${icon('pin', 20)}<span class="set-label">Distancia del mapa<small>Automática: 5 km con wifi, 1,5 km con datos</small></span>
-          <select id="radius-pref" class="set-select">
-            <option value="">Automática</option>
-            ${RADII.map((r) => `<option value="${r}" ${String(r) === radius ? 'selected' : ''}>${fmtKm(r)}</option>`).join('')}
-          </select>
-        </label>
-        ${settingToggle('screenOn', 'phone', 'Pantalla prendida', 'No se apaga en modo súper')}
-        ${settingToggle('predict', 'history', '¿Falta algo?', 'Sugiere lo que solés comprar')}
-        ${settingToggle('celebrate', 'sparkle', 'Festejo al terminar', 'Cuando tachan toda la lista')}
+        ${settingLink('radius-pref', 'pin', 'Distancia del mapa', radiusText())}
+        ${settingToggle('screenOn', 'phone', 'Pantalla prendida en el súper')}
+        ${settingToggle('predict', 'history', 'Sugerencias')}
+        ${settingToggle('celebrate', 'sparkle', 'Festejo al terminar')}
       </div>
     </section>
 
@@ -2088,10 +2082,10 @@ function renderSettings() {
     const t = e.target.closest('[data-theme-opt]')?.dataset.themeOpt;
     if (t) setTheme(t);
   };
-  document.getElementById('radius-pref').onchange = (e) => {
-    store.set('mapRadiusPref', e.target.value || null);
-    mapState.picked = false;
-  };
+  const radiusRow = document.getElementById('radius-pref');
+  radiusRow.onclick = () => openRadiusDialog(() => {
+    radiusRow.querySelector('.set-value').textContent = radiusText();
+  });
   app.querySelectorAll('[data-pref]').forEach((el) => (el.onchange = () => setPref(el.dataset.pref, el.checked)));
   document.getElementById('edit-name').onclick = editDisplayName;
   document.getElementById('nick-rows')?.addEventListener('click', async (e) => {
@@ -2113,7 +2107,7 @@ function renderSettings() {
   document.getElementById('logout').onclick = async () => {
     const ok = await sheet(outbox.length
       ? { title: 'Hay cambios sin subir', message: 'Se hicieron sin conexión y se van a perder si cerrás sesión ahora.', confirmText: 'Cerrar igual', danger: true }
-      : { title: '¿Cerrar sesión?', message: 'Para volver a entrar vas a necesitar tu email y tu contraseña.', confirmText: 'Cerrar sesión', danger: true });
+      : { title: '¿Cerrar sesión?', confirmText: 'Cerrar sesión', danger: true });
     if (!ok) return;
     store.set('lastGroup', null);
     clearLocalData();
@@ -2139,7 +2133,7 @@ function refreshNickRows() {
 
 async function editDisplayName() {
   const old = state.profile?.display_name || '';
-  const name = (await sheet({ title: 'Tu nombre', message: 'Así te ven en las listas donde no te pusiste otro nombre.', input: { value: old, minlength: 1, maxlength: 40 }, confirmText: 'Guardar' }))?.trim();
+  const name = (await sheet({ title: 'Tu nombre', input: { value: old, minlength: 1, maxlength: 40 }, confirmText: 'Guardar' }))?.trim();
   if (!name || name === old) return;
   const { error } = await sb.from('profiles').update({ display_name: name }).eq('id', uid());
   if (error) return fail(isNetworkError(error) ? offlineError : error);
@@ -2156,7 +2150,6 @@ async function editNickname(g) {
   const old = cacheGet('nicks')?.[g.id] || '';
   const value = await sheet({
     title: `Tu nombre en ${g.name}`,
-    message: `Solo lo ven en esta lista. Por ejemplo: Papá, Tía, Fer.`,
     input: { value: old, placeholder: general, maxlength: 40 },
     confirmText: 'Guardar',
     extra: old ? { label: 'Quitar', value: '' } : undefined,
@@ -2438,17 +2431,45 @@ function clearMarkers() {
   mapState.overlays = [];
 }
 
-// Distancia con la que arranca el mapa. Automática: 5 km con wifi, 1,5 km con datos.
-// iPhone no informa la conexión, así que ahí se queda en 1,5 km.
-function defaultRadius() {
-  const saved = +store.get('mapRadiusPref');
-  if (RADII.includes(saved)) return saved;
-  const c = navigator.connection;
-  if (c?.saveData) return RADII[0];
-  const wifi = c?.type ? ['wifi', 'ethernet'].includes(c.type) : !isAndroid && !isIOS;
-  return wifi ? RADII.at(-1) : RADII[0];
+// Distancia con la que arranca el mapa: una para wifi y otra para datos móviles.
+// iPhone y computadora no informan la conexión: ahí hay una sola (la de "data" en iPhone, la de "wifi" en compu).
+const knowsNetwork = () => !!navigator.connection?.type;
+const radiusFor = (net) => {
+  const saved = +store.get(`mapRadius:${net}`);
+  return RADII.includes(saved) ? saved : net === 'wifi' ? RADII.at(-1) : RADII[0];
+};
+function currentNet() {
+  if (knowsNetwork()) return ['wifi', 'ethernet'].includes(navigator.connection.type) ? 'wifi' : 'data';
+  return isAndroid || isIOS ? 'data' : 'wifi';
 }
+const defaultRadius = () => radiusFor(currentNet());
 
+function openRadiusDialog(onChange) {
+  const picker = (net, label) => `
+    <div class="radius-opt">
+      ${label ? `<span>${label}</span>` : ''}
+      <div class="segmented" data-net="${net}">
+        ${RADII.map((r) => `<button type="button" data-km="${r}" class="${r === radiusFor(net) ? 'active' : ''}">${fmtKm(r)}</button>`).join('')}
+      </div>
+    </div>`;
+  const { form, close } = openDialog('Distancia del mapa', `
+    <h2>Distancia del mapa</h2>
+    ${knowsNetwork() ? picker('wifi', 'Con wifi') + picker('data', 'Con datos móviles') : picker(currentNet(), '')}
+    <div class="sheet-actions"><button class="btn primary">Listo</button></div>`);
+  form.onclick = (e) => {
+    const b = e.target.closest('[data-km]');
+    if (!b) return;
+    const box = b.closest('[data-net]');
+    store.set(`mapRadius:${box.dataset.net}`, b.dataset.km);
+    box.querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+    mapState.picked = false;
+    onChange();
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    close();
+  };
+}
 function stopScan() {
   mapState.scanMap?.getContainer().remove();
   mapState.scanMap?.remove();
