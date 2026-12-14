@@ -67,7 +67,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -643,8 +643,7 @@ function renderGroup() {
     const h = state.history.find((x) => x.name_key === e.target.closest('[data-key]')?.dataset.key);
     if (!h) return;
     suggest.hidden = true;
-    nameInput.value = '';
-    addFromHistory(h);
+    fillFromHistory(form, h);
   };
 
   document.getElementById('list').onclick = (e) => {
@@ -743,8 +742,15 @@ function renderSuggestions(text) {
   }).join('');
 }
 
-function addFromHistory(h) {
-  insertItem({ name: h.name, quantity: h.quantity, category: h.category });
+// Tocar una sugerencia no agrega nada: completa el formulario con lo de la última vez
+// (categoría y unidad preseleccionadas) para revisarlo, poner la cantidad y confirmar con +
+function fillFromHistory(form, h) {
+  form.elements.name.value = h.name;
+  if (CATEGORIES.some((c) => c.name === h.category)) form.elements.category.value = h.category;
+  form.elements.qty_num.value = '';
+  delete form.dataset.unitTouched;
+  suggestUnit(form);
+  form.elements.qty_num.focus();
 }
 
 // ───────────── Dictar con la voz ─────────────
