@@ -155,7 +155,48 @@ h2 .ic { color: var(--muted); }
 .sort-list li.dragging { background: var(--accent-soft); box-shadow: var(--shadow-strong); position: relative; z-index: 1; }
 .grip { display: flex; padding: 10px 12px; color: var(--muted); cursor: grab; touch-action: none; user-select: none; }
 .dragging .grip { cursor: grabbing; color: var(--accent); }
-.shop-mode #sort-cats { display: none; }
+.shop-mode #sort-cats,
+.shop-mode #favs { display: none; }
+
+/* Sin conexión */
+.net {
+  position: fixed;
+  top: calc(8px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--text);
+  color: var(--card);
+  font-size: 0.8rem;
+  font-weight: 600;
+  box-shadow: var(--shadow-strong);
+  white-space: nowrap;
+}
+.net[hidden] { display: none; }
+
+/* Nombre de la lista y miembros */
+.title-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.title-row #group-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title-edit { color: var(--muted); padding: 6px; }
+.chip-member { font: inherit; font-size: 0.75rem; border: none; color: inherit; cursor: pointer; }
+
+/* Favoritos */
+.edit-head { display: flex; align-items: center; justify-content: space-between; }
+.star-btn { background: none; border: none; color: var(--muted); padding: 4px; cursor: pointer; display: flex; }
+.star-btn.on { color: #f59e0b; }
+.star-btn.on svg { fill: #f59e0b; }
+.fav-sheet { max-height: 88vh; overflow-y: auto; }
+.fav-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.fav-list li + li { border-top: 1px solid var(--border); }
+.fav-row { flex-direction: row; align-items: center; gap: 10px; padding: 12px 14px; color: var(--text); font-size: 1rem; cursor: pointer; }
+.fav-row input { width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: var(--accent); flex: none; }
+.fav-row .ic { color: var(--muted); }
+.fav-row.disabled { opacity: 0.5; cursor: default; }
 .btn:disabled { opacity: 0.6; cursor: default; }
 
 .link {
