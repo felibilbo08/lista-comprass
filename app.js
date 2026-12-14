@@ -78,7 +78,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 39;
+const APP_VERSION = 40;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -2056,8 +2056,8 @@ function renderSettings() {
           </div>
         </div>
         ${settingLink('radius-pref', 'pin', 'Distancia del mapa', radiusText())}
-        ${settingToggle('screenOn', 'phone', 'Pantalla prendida en el súper')}
-        ${settingToggle('predict', 'history', 'Sugerencias')}
+        ${settingToggle('screenOn', 'phone', 'Pantalla prendida en modo súper')}
+        ${settingToggle('predict', 'history', 'Recordarme qué falta')}
         ${settingToggle('celebrate', 'sparkle', 'Festejo al terminar')}
       </div>
     </section>
