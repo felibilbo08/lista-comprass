@@ -14,7 +14,7 @@ const CATEGORIES = [
   { name: 'Otros', icon: '🛒' },
 ];
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 20;
+const APP_VERSION = 21;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -74,7 +74,7 @@ function sheet({ title, message, input, confirmText = 'Aceptar', cancelText = 'C
       <form class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
         <h2>${esc(title)}</h2>
         ${message ? `<p class="muted">${esc(message)}</p>` : ''}
-        ${input ? `<input name="field" maxlength="${input.maxlength || 200}" placeholder="${esc(input.placeholder || '')}" value="${esc(input.value || '')}" ${input.readonly ? 'readonly' : ''} autocomplete="off">` : ''}
+        ${input ? `<input name="field" type="${input.type || 'text'}" ${input.minlength ? `minlength="${input.minlength}" required` : ''} maxlength="${input.maxlength || 200}" placeholder="${esc(input.placeholder || '')}" value="${esc(input.value || '')}" ${input.readonly ? 'readonly' : ''} autocomplete="off">` : ''}
         <div class="sheet-actions">
           ${extra ? `<button type="button" class="btn" data-extra>${esc(extra.label)}</button>` : ''}
           <button type="button" class="btn" data-cancel>${esc(cancelText)}</button>
@@ -142,6 +142,7 @@ const ERRORS = {
   'Invalid login credentials': 'Email o contraseña incorrectos',
   'Email not confirmed': 'Todavía no confirmaste tu email. Revisá tu casilla.',
   'User already registered': 'Ya existe una cuenta con ese email',
+  'New password should be different from the old password.': 'Tiene que ser distinta a la anterior',
 };
 function fail(error) {
   console.error(error);
@@ -878,6 +879,10 @@ function renderSettings() {
         </div>
         <button class="btn small" id="logout">Cerrar sesión</button>
       </div>
+      <div class="setting-row">
+        <span class="setting-label">Contraseña</span>
+        <button class="btn small" id="change-pass">Cambiar</button>
+      </div>
     </section>
 
     <p class="muted center">Versión ${APP_VERSION}</p>`;
@@ -889,6 +894,13 @@ function renderSettings() {
   document.getElementById('logout').onclick = () => {
     store.set('lastGroup', null);
     sb.auth.signOut();
+  };
+  document.getElementById('change-pass').onclick = async () => {
+    const password = await sheet({ title: 'Nueva contraseña', input: { type: 'password', minlength: 6, maxlength: 72 }, confirmText: 'Guardar' });
+    if (!password) return;
+    const { error } = await sb.auth.updateUser({ password });
+    if (error) fail(error);
+    else toast('Contraseña cambiada');
   };
 }
 
