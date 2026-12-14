@@ -24,6 +24,8 @@ const ICON_PATHS = {
   star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3l-5.5 2.9 1-6.2L3 9.6l6.2-.9z"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  sort: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
+  grip: '<path d="M4 8h16M4 12h16M4 16h16"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/>',
   // Categorías
   leaf: '<path d="M5 19C5 11 10 5 20 4c-1 10-7 15-15 15z"/><path d="M5 19l8-8"/>',
@@ -53,9 +55,18 @@ const CATEGORIES = [
   { name: 'Higiene', emoji: '🧴', svg: 'soap' },
   { name: 'Otros', emoji: '🛒', svg: 'bag' },
 ];
+// Las categorías en el orden en que la familia recorre el súper (las que no están en el orden guardado van al final)
+function orderedCategories() {
+  const order = state.group?.category_order || [];
+  const rank = (name) => {
+    const i = order.indexOf(name);
+    return i === -1 ? 100 + CATEGORIES.findIndex((c) => c.name === name) : i;
+  };
+  return [...CATEGORIES].sort((a, b) => rank(a.name) - rank(b.name));
+}
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 25;
+const APP_VERSION = 26;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -570,6 +581,7 @@ function renderGroup() {
 
     <div class="group-actions">
       <button class="btn small" id="shop-mode">${icon('cart', 16)} Modo súper</button>
+      <button class="btn small" id="sort-cats">${icon('sort', 16)} Ordenar</button>
       <button class="btn small" id="share-wa">${icon('send', 16)} Mandar por WhatsApp</button>
     </div>
 
@@ -584,7 +596,7 @@ function renderGroup() {
       <div class="row">
         <input name="quantity" placeholder="Cantidad" maxlength="30" autocomplete="off" class="qty">
         <select name="category" aria-label="Categoría">
-          ${CATEGORIES.map((c) => `<option value="${c.name}" ${c.name === lastCat ? 'selected' : ''}>${c.name}</option>`).join('')}
+          ${orderedCategories().map((c) => `<option value="${c.name}" ${c.name === lastCat ? 'selected' : ''}>${c.name}</option>`).join('')}
         </select>
         <button class="btn primary">Agregar</button>
       </div>
@@ -605,6 +617,7 @@ function renderGroup() {
   document.getElementById('leave').onclick = leaveGroup;
   document.getElementById('shop-mode').onclick = () => setShopMode(!state.shopMode);
   document.getElementById('share-wa').onclick = shareWhatsApp;
+  document.getElementById('sort-cats').onclick = openSortDialog;
   document.getElementById('mic')?.addEventListener('click', toggleVoice);
 
   const form = document.getElementById('add-form');
@@ -758,12 +771,99 @@ function setShopMode(on) {
   if (on) toast('Modo súper: la pantalla no se va a apagar');
 }
 
+// ───────────── Orden del súper (arrastrar como en una playlist) ─────────────
+function openSortDialog() {
+  const g = state.group;
+  if (!g) return;
+  const rows = (cats) => cats.map((c) => `
+    <li data-cat="${esc(c.name)}">
+      ${catIcon(c.name, 18)}
+      <span class="grow">${esc(c.name)}</span>
+      <span class="grip" aria-label="Mover ${esc(c.name)}">${icon('grip', 20)}</span>
+    </li>`).join('');
+
+  const wrap = document.createElement('div');
+  wrap.className = 'sheet-backdrop';
+  wrap.innerHTML = `
+    <form class="sheet sort-sheet" role="dialog" aria-modal="true" aria-label="Orden del súper">
+      <h2>Orden del súper</h2>
+      <ul class="sort-list">${rows(orderedCategories())}</ul>
+      <div class="sheet-actions">
+        <button type="button" class="btn" data-reset>Restablecer</button>
+        <button type="button" class="btn" data-cancel>Cancelar</button>
+        <button class="btn primary">Guardar</button>
+      </div>
+    </form>`;
+  const list = wrap.querySelector('.sort-list');
+  const close = () => {
+    document.removeEventListener('keydown', onKey);
+    wrap.classList.add('closing');
+    setTimeout(() => wrap.remove(), 150);
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  document.addEventListener('keydown', onKey);
+  wrap.addEventListener('click', (e) => {
+    if (e.target === wrap) close();
+  });
+  wrap.querySelector('[data-cancel]').onclick = close;
+  wrap.querySelector('[data-reset]').onclick = () => (list.innerHTML = rows(CATEGORIES));
+
+  // Se agarra de las rayitas. La fila agarrada no se mueve en la página: se mueven las vecinas
+  // (así el dedo no pierde la fila).
+  list.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.grip');
+    if (!grip) return;
+    e.preventDefault();
+    const row = grip.closest('li');
+    row.classList.add('dragging');
+    navigator.vibrate?.(10);
+    try {
+      grip.setPointerCapture(e.pointerId);
+    } catch {}
+    const move = (ev) => {
+      const prev = row.previousElementSibling;
+      const next = row.nextElementSibling;
+      if (prev) {
+        const r = prev.getBoundingClientRect();
+        if (ev.clientY < r.top + r.height / 2) return row.after(prev);
+      }
+      if (next) {
+        const r = next.getBoundingClientRect();
+        if (ev.clientY > r.top + r.height / 2) row.before(next);
+      }
+    };
+    const up = () => {
+      row.classList.remove('dragging');
+      grip.removeEventListener('pointermove', move);
+      grip.removeEventListener('pointerup', up);
+      grip.removeEventListener('pointercancel', up);
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
+  });
+
+  wrap.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault();
+    const order = [...list.children].map((li) => li.dataset.cat);
+    const { error } = await sb.rpc('set_category_order', { p_group: g.id, p_order: order });
+    if (error) return fail(error);
+    g.category_order = order;
+    close();
+    renderList();
+    toast('Orden guardado');
+  };
+  document.body.append(wrap);
+}
+
 // ───────────── Compartir por WhatsApp ─────────────
 function shareWhatsApp() {
   const pending = visibleItems().filter((i) => !i.checked);
   if (!pending.length) return toast('No hay nada pendiente para mandar');
   const lines = [`🛒 *${state.group.name}*`];
-  for (const c of CATEGORIES) {
+  for (const c of orderedCategories()) {
     const items = pending.filter((i) => categoryOf(i) === c.name);
     if (!items.length) continue;
     lines.push('', `${c.emoji} *${c.name}*`);
@@ -793,7 +893,7 @@ function renderList() {
   const done = items
     .filter((i) => i.checked)
     .sort((a, b) => (b.checked_at || '').localeCompare(a.checked_at || ''));
-  const allSections = CATEGORIES
+  const allSections = orderedCategories()
     .map((c) => ({ ...c, items: pending.filter((i) => categoryOf(i) === c.name) }))
     .filter((c) => c.items.length);
   if (!allSections.some((c) => c.name === state.filter)) state.filter = 'Todas';
