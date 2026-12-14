@@ -14,7 +14,7 @@ const CATEGORIES = [
   { name: 'Otros', icon: '🛒' },
 ];
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -538,7 +538,7 @@ function renderGroup() {
           <input name="name" placeholder="¿Qué hay que comprar?" required maxlength="100" autocomplete="off">
           <div id="suggest" class="suggest" hidden></div>
         </div>
-        ${SpeechRec ? '<button type="button" class="btn mic" id="mic" aria-label="Agregar con la voz">🎤</button>' : ''}
+        ${SpeechRec ? '<button type="button" class="btn mic" id="mic" aria-label="Dictar con la voz">' + MIC_SVG + '</button>' : ''}
       </div>
       <div class="row">
         <input name="quantity" placeholder="Cantidad" maxlength="30" autocomplete="off" class="qty">
@@ -626,8 +626,9 @@ function addFromHistory(h) {
   insertItem({ name: h.name, quantity: h.quantity, category: h.category });
 }
 
-// ───────────── Agregar con la voz ─────────────
-// "leche, dos kilos de papa y pan" → 3 productos
+// ───────────── Dictar con la voz ─────────────
+// "dos kilos de papa" → Papa · 2 kilos (en los campos, sin agregar)
+const MIC_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4"/><path d="M8 21h8"/></svg>';
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognition = null;
 
@@ -639,7 +640,7 @@ function toggleVoice() {
   r.maxAlternatives = 1;
   recognition = r;
   document.getElementById('mic')?.classList.add('listening');
-  r.onresult = (e) => addFromVoice(e.results[0][0].transcript);
+  r.onresult = (e) => fillFromVoice(e.results[0][0].transcript);
   r.onerror = (e) => {
     if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Dale permiso al micrófono para usar la voz');
     else if (e.error === 'no-speech') toast('No te escuché, probá de nuevo');
@@ -675,19 +676,16 @@ function parseSpoken(text) {
   return { name: name.charAt(0).toUpperCase() + name.slice(1), quantity };
 }
 
-async function addFromVoice(text) {
-  const parts = text.split(/\s*,\s*|\s+y\s+|\s+e\s+|\s+más\s+/i).map(parseSpoken).filter((p) => p.name);
-  if (!parts.length) return toast('No te entendí, probá de nuevo');
-  const fallbackCat = document.querySelector('#add-form select[name=category]')?.value || 'Almacén';
-  const added = [];
-  for (const p of parts) {
-    if (isPending(p.name)) continue;
-    // Si ya se compró antes, usa el nombre y la categoría de siempre
-    const h = state.history.find((x) => normalize(x.name) === normalize(p.name));
-    await insertItem({ name: h?.name ?? p.name, quantity: p.quantity, category: h?.category ?? fallbackCat });
-    added.push(h?.name ?? p.name);
-  }
-  toast(added.length ? `Agregado: ${added.join(', ')}` : 'Eso ya estaba en la lista');
+// Solo completa los campos: la categoría la elige la persona y después toca Agregar
+function fillFromVoice(text) {
+  const form = document.getElementById('add-form');
+  if (!form) return;
+  const { name, quantity } = parseSpoken(text);
+  if (!name) return toast('No te entendí, probá de nuevo');
+  form.elements.name.value = name;
+  if (quantity) form.elements.quantity.value = quantity;
+  form.elements.name.focus();
+  renderSuggestions(name);
 }
 
 // ───────────── Modo súper ─────────────
