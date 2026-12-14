@@ -36,6 +36,9 @@ const ICON_PATHS = {
   sort: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
   grip: '<path d="M4 8h16M4 12h16M4 16h16"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/>',
+  chevron: '<path d="m9 5 7 7-7 7"/>',
+  logout: '<path d="M14 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h8"/><path d="M10 12h11M17 8l4 4-4 4"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   // Categorías
   leaf: '<path d="M5 19C5 11 10 5 20 4c-1 10-7 15-15 15z"/><path d="M5 19l8-8"/>',
   meat: '<path d="M15 4c3.5.5 6 3.5 5 8-1 5-6 8-11 8-3 0-5-1.5-5-4 0-3 3-4 4-6.5S9 5 11 4.3 13.5 3.8 15 4z"/><circle cx="14.5" cy="10" r="2.2"/>',
@@ -75,7 +78,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 37;
+const APP_VERSION = 38;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -92,6 +95,10 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
+
+// Preferencias de este celular que se prenden y apagan en Ajustes (prendidas salvo que se apaguen)
+const pref = (k) => store.get(`pref:${k}`) !== 'off';
+const setPref = (k, on) => store.set(`pref:${k}`, on ? null : 'off');
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -708,7 +715,7 @@ async function loadMembers() {
   if (!gid) return;
   const { data, error } = await sb
     .from('group_members')
-    .select('user_id, role, profiles(display_name)')
+    .select('user_id, role, nickname, profiles(display_name)')
     .eq('group_id', gid)
     .order('joined_at');
   if (error) return isNetworkError(error) ? null : fail(error);
@@ -718,7 +725,7 @@ async function loadMembers() {
     await loadGroups();
     return renderGroups();
   }
-  state.members = data.map((m) => ({ id: m.user_id, role: m.role, name: m.profiles?.display_name ?? '?' }));
+  state.members = data.map((m) => ({ id: m.user_id, role: m.role, name: m.nickname || m.profiles?.display_name || '?' }));
   cacheSet(`members:${gid}`, state.members);
   renderMembers();
   renderList();
@@ -1023,7 +1030,7 @@ let wakeLock = null;
 
 async function keepScreenOn(on) {
   try {
-    if (on && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+    if (on && pref('screenOn') && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
     else if (!on && wakeLock) {
       await wakeLock.release();
       wakeLock = null;
@@ -1169,6 +1176,7 @@ function openMembers() {
         <span class="name">${esc(m.id === uid() ? `${m.name} (vos)` : m.name)}</span>
         ${m.role === 'owner' ? `<span class="meta">${icon('star', 12)} Creó la lista</span>` : ''}
       </span>
+      ${m.id === uid() ? '<button type="button" class="link" data-nick>Cambiar nombre</button>' : ''}
       ${isOwner && m.id !== uid() ? `<button type="button" class="link danger" data-member="${m.id}">Sacar</button>` : ''}
     </li>`).join('');
   const { form, close } = openDialog('Miembros', `
@@ -1180,7 +1188,12 @@ function openMembers() {
       <button class="btn primary">${icon('plus', 16)} Invitar</button>
     </div>`);
   form.classList.add('members-sheet');
-  form.onclick = (e) => {
+  form.onclick = async (e) => {
+    if (e.target.closest('[data-nick]')) {
+      close();
+      if (await editNickname(g)) await loadMembers();
+      return;
+    }
     const id = e.target.closest('[data-member]')?.dataset.member;
     if (!id) return;
     close();
@@ -1512,7 +1525,7 @@ function renderPredict() {
   const el = document.getElementById('predict');
   if (!el) return;
   const gid = state.group?.id;
-  const list = store.get(`predictHidden:${gid}`) === todayISO() ? [] : predictions();
+  const list = store.get(`predictHidden:${gid}`) === todayISO() || !pref('predict') ? [] : predictions();
   el.hidden = !list.length;
   if (!list.length) return (el.innerHTML = '');
   el.innerHTML = `
@@ -1542,7 +1555,7 @@ function onPredictClick(e) {
 // Cada uno avisa por el canal en vivo de la lista si tiene el modo súper prendido. No es una notificación:
 // solo lo ve quien tiene la app abierta en esa lista.
 function trackPresence() {
-  state.channel?.track({ shopping: !!state.shopMode, name: state.profile?.display_name || '' }).catch?.(() => {});
+  state.channel?.track({ shopping: !!state.shopMode, name: state.members.find((m) => m.id === uid())?.name || state.profile?.display_name || '' }).catch?.(() => {});
 }
 
 function renderShoppers() {
@@ -1916,7 +1929,7 @@ async function toggleItem(id) {
   queue({ op: 'update', id, changes: { checked }, local });
   // Si con esto se tachó lo último de la lista (y eran 2 o más cosas): festejo
   const items = visibleItems();
-  if (checked && items.length >= 2 && items.every((i) => i.checked)) celebrate();
+  if (checked && items.length >= 2 && items.every((i) => i.checked) && pref('celebrate')) celebrate();
 }
 
 // Se oculta enseguida y se borra a los 5 segundos, salvo que toquen "Deshacer"
@@ -1996,52 +2009,187 @@ function renderTabs() {
 }
 
 // ───────────── Ajustes ─────────────
+const initial = (name) => esc((name || '?').trim().charAt(0).toUpperCase());
+const offlineError = { message: 'Sin conexión: probá de nuevo cuando vuelva la señal' };
+
+// Fila que se toca: ícono, texto, valor actual y flechita
+const settingLink = (id, ic, label, value = '', attrs = '') => `
+  <button type="button" class="set-row" ${id ? `id="${id}"` : ''} ${attrs}>
+    ${ic ? icon(ic, 20) : ''}<span class="set-label">${label}</span>
+    <span class="set-value">${value}</span>${icon('chevron', 16)}
+  </button>`;
+const settingToggle = (key, ic, label, hint) => `
+  <label class="set-row">
+    ${icon(ic, 20)}<span class="set-label">${label}<small>${hint}</small></span>
+    <input type="checkbox" class="switch" role="switch" data-pref="${key}" ${pref(key) ? 'checked' : ''}>
+  </label>`;
+
 function renderSettings() {
+  const name = state.profile?.display_name || '';
+  const radius = store.get('mapRadiusPref') || '';
   app.innerHTML = `
     <header class="top"><h1>Ajustes</h1></header>
 
-    <section class="card settings">
-      <div class="setting-row">
-        <span class="setting-label">Apariencia</span>
-        <div class="segmented compact" id="theme-picker">
-          ${THEMES.map((t) => `
-            <button class="${t.key === currentTheme() ? 'active' : ''}" data-theme-opt="${t.key}" aria-label="${t.label}" title="${t.label}">${t.icon}</button>`).join('')}
+    <button type="button" class="card profile-card" id="edit-name">
+      <span class="avatar big">${initial(name)}</span>
+      <span class="info">
+        <span class="profile-name">${esc(name)}</span>
+        <span class="muted">${esc(state.session?.user?.email)}</span>
+      </span>
+      <span class="profile-edit">Editar</span>
+    </button>
+
+    ${state.groups.length ? `
+    <section>
+      <h3 class="set-title">Tu nombre en cada lista</h3>
+      <div class="set-group" id="nick-rows">${nickRows()}</div>
+    </section>` : ''}
+
+    <section>
+      <h3 class="set-title">Preferencias</h3>
+      <div class="set-group">
+        <div class="set-row">
+          ${icon('sun', 20)}<span class="set-label">Apariencia</span>
+          <div class="segmented compact" id="theme-picker">
+            ${THEMES.map((t) => `
+              <button class="${t.key === currentTheme() ? 'active' : ''}" data-theme-opt="${t.key}" aria-label="${t.label}" title="${t.label}">${t.icon}</button>`).join('')}
+          </div>
         </div>
+        <label class="set-row">
+          ${icon('pin', 20)}<span class="set-label">Distancia del mapa<small>Automática: 5 km con wifi, 1,5 km con datos</small></span>
+          <select id="radius-pref" class="set-select">
+            <option value="">Automática</option>
+            ${RADII.map((r) => `<option value="${r}" ${String(r) === radius ? 'selected' : ''}>${fmtKm(r)}</option>`).join('')}
+          </select>
+        </label>
+        ${settingToggle('screenOn', 'phone', 'Pantalla prendida', 'No se apaga en modo súper')}
+        ${settingToggle('predict', 'history', '¿Falta algo?', 'Sugiere lo que solés comprar')}
+        ${settingToggle('celebrate', 'sparkle', 'Festejo al terminar', 'Cuando tachan toda la lista')}
       </div>
     </section>
 
-    <section class="card settings">
-      <div class="setting-row">
-        <div class="info">
-          <span class="name">${esc(state.profile?.display_name)}</span>
-          <span class="meta">${esc(state.session?.user?.email)}</span>
-        </div>
-        <button class="btn small" id="logout">Cerrar sesión</button>
-      </div>
-      <div class="setting-row">
-        <span class="setting-label">Contraseña</span>
-        <button class="btn small" id="change-pass">Cambiar</button>
+    <section>
+      <h3 class="set-title">Aplicación</h3>
+      <div class="set-group">
+        ${settingLink('share-app', 'send', 'Compartir la app')}
+        ${settingLink('check-update', 'refresh', 'Buscar actualización', `Versión ${APP_VERSION}`)}
       </div>
     </section>
 
-    <p class="muted center">Versión ${APP_VERSION}</p>`;
+    <section>
+      <h3 class="set-title">Cuenta</h3>
+      <div class="set-group">
+        ${settingLink('change-pass', 'lock', 'Cambiar contraseña')}
+        <button type="button" class="set-row danger" id="logout">${icon('logout', 20)}<span class="set-label">Cerrar sesión</span></button>
+      </div>
+    </section>`;
 
   document.getElementById('theme-picker').onclick = (e) => {
     const t = e.target.closest('[data-theme-opt]')?.dataset.themeOpt;
     if (t) setTheme(t);
   };
-  document.getElementById('logout').onclick = async () => {
-    if (outbox.length) {
-      const ok = await sheet({ title: 'Hay cambios sin subir', message: 'Se hicieron sin conexión y se van a perder si cerrás sesión ahora.', confirmText: 'Cerrar igual', danger: true });
-      if (!ok) return;
+  document.getElementById('radius-pref').onchange = (e) => {
+    store.set('mapRadiusPref', e.target.value || null);
+    mapState.picked = false;
+  };
+  app.querySelectorAll('[data-pref]').forEach((el) => (el.onchange = () => setPref(el.dataset.pref, el.checked)));
+  document.getElementById('edit-name').onclick = editDisplayName;
+  document.getElementById('nick-rows')?.addEventListener('click', async (e) => {
+    const g = state.groups.find((x) => x.id === e.target.closest('[data-nick-group]')?.dataset.nickGroup);
+    if (g && (await editNickname(g))) refreshNickRows();
+  });
+  document.getElementById('share-app').onclick = shareApp;
+  document.getElementById('check-update').onclick = async () => {
+    try {
+      const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+      const { version } = await res.json();
+      if (version > APP_VERSION) location.reload();
+      else toast('Ya tenés la última versión');
+    } catch {
+      fail(offlineError);
     }
+  };
+  document.getElementById('change-pass').onclick = openChangePassword;
+  document.getElementById('logout').onclick = async () => {
+    const ok = await sheet(outbox.length
+      ? { title: 'Hay cambios sin subir', message: 'Se hicieron sin conexión y se van a perder si cerrás sesión ahora.', confirmText: 'Cerrar igual', danger: true }
+      : { title: '¿Cerrar sesión?', message: 'Para volver a entrar vas a necesitar tu email y tu contraseña.', confirmText: 'Cerrar sesión', danger: true });
+    if (!ok) return;
     store.set('lastGroup', null);
     clearLocalData();
     sb.auth.signOut();
   };
-  document.getElementById('change-pass').onclick = openChangePassword;
+  loadNicks().then(refreshNickRows);
 }
 
+// Apodo de cada lista { id de la lista: apodo }. Sin apodo se usa el nombre general.
+async function loadNicks() {
+  const { data, error } = await sb.from('group_members').select('group_id, nickname').eq('user_id', uid());
+  if (error) return;
+  cacheSet('nicks', Object.fromEntries(data.filter((m) => m.nickname).map((m) => [m.group_id, m.nickname])));
+}
+const nickRows = () => state.groups.map((g) => {
+  const nick = cacheGet('nicks')?.[g.id];
+  return settingLink('', 'users', esc(g.name), nick ? `<strong>${esc(nick)}</strong>` : esc(state.profile?.display_name), `data-nick-group="${g.id}"`);
+}).join('');
+function refreshNickRows() {
+  const el = document.getElementById('nick-rows');
+  if (el) el.innerHTML = nickRows();
+}
+
+async function editDisplayName() {
+  const old = state.profile?.display_name || '';
+  const name = (await sheet({ title: 'Tu nombre', message: 'Así te ven en las listas donde no te pusiste otro nombre.', input: { value: old, minlength: 1, maxlength: 40 }, confirmText: 'Guardar' }))?.trim();
+  if (!name || name === old) return;
+  const { error } = await sb.from('profiles').update({ display_name: name }).eq('id', uid());
+  if (error) return fail(isNetworkError(error) ? offlineError : error);
+  state.profile = { ...state.profile, display_name: name };
+  cacheSet('profile', state.profile);
+  toast('Nombre cambiado');
+  if (state.tab === 'settings') renderSettings();
+}
+
+// Nombre propio dentro de una lista. Devuelve true si cambió.
+async function editNickname(g) {
+  const general = state.profile?.display_name || '';
+  await loadNicks();
+  const old = cacheGet('nicks')?.[g.id] || '';
+  const value = await sheet({
+    title: `Tu nombre en ${g.name}`,
+    message: `Solo lo ven en esta lista. Por ejemplo: Papá, Tía, Fer.`,
+    input: { value: old, placeholder: general, maxlength: 40 },
+    confirmText: 'Guardar',
+    extra: old ? { label: 'Quitar', value: '' } : undefined,
+  });
+  if (value == null) return false;
+  const nick = value.trim();
+  if (nick === old) return false;
+  const { error } = await sb.rpc('set_nickname', { p_group: g.id, p_nickname: nick });
+  if (error) {
+    fail(isNetworkError(error) ? offlineError : error);
+    return false;
+  }
+  const nicks = { ...cacheGet('nicks') };
+  if (nick) nicks[g.id] = nick;
+  else delete nicks[g.id];
+  cacheSet('nicks', nicks);
+  toast(nick ? `En ${g.name} ahora sos ${nick}` : `En ${g.name} volvés a ser ${general}`);
+  return true;
+}
+
+async function shareApp() {
+  const url = `${location.origin}${location.pathname}`;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Lista del súper', text: 'Mirá esta app para armar la lista del súper entre todos:', url }); } catch {}
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    toast('Link copiado');
+  } catch {
+    sheet({ title: 'Link de la app', input: { value: url, readonly: true }, confirmText: 'Listo', cancelText: 'Cerrar' });
+  }
+}
 // Campo de contraseña con botón para ver lo que se escribe
 function passInput(name, autocomplete, placeholder = '') {
   return `<span class="pass-wrap"><input name="${name}" type="password" required minlength="6" maxlength="72" autocomplete="${autocomplete}" placeholder="${esc(placeholder)}" autocapitalize="off" spellcheck="false"><button type="button" class="pass-eye" aria-label="Ver contraseña">${icon('eye', 18)}</button></span>`;
@@ -2259,7 +2407,8 @@ const SHOP_FILTER = ['in', ['get', 'subclass'], ['literal', Object.keys(PLACE_TY
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/positron';
 const MAPLIBRE = 'https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min';
 const mapState = { map: null, source: null, markers: {}, overlays: [], pos: null, places: null, filter: 'all',
-  radius: RADII.includes(+store.get('mapRadius')) ? +store.get('mapRadius') : RADII[0],
+  radius: RADII[0],
+  picked: false, // eligió la distancia a mano en el mapa (vale hasta cerrar la app)
   scanMap: null, // mapa invisible que carga toda la zona
   scanned: 0, // radio ya revisado entero
   moved: false, // la persona movió el mapa: no reencuadrar
@@ -2287,6 +2436,17 @@ function clearMarkers() {
   for (const m of [...Object.values(mapState.markers), ...mapState.overlays]) m.remove();
   mapState.markers = {};
   mapState.overlays = [];
+}
+
+// Distancia con la que arranca el mapa. Automática: 5 km con wifi, 1,5 km con datos.
+// iPhone no informa la conexión, así que ahí se queda en 1,5 km.
+function defaultRadius() {
+  const saved = +store.get('mapRadiusPref');
+  if (RADII.includes(saved)) return saved;
+  const c = navigator.connection;
+  if (c?.saveData) return RADII[0];
+  const wifi = c?.type ? ['wifi', 'ethernet'].includes(c.type) : !isAndroid && !isIOS;
+  return wifi ? RADII.at(-1) : RADII[0];
 }
 
 function stopScan() {
@@ -2319,6 +2479,7 @@ function distance(lat1, lon1, lat2, lon2) {
 }
 
 async function renderMap() {
+  if (!mapState.picked) mapState.radius = defaultRadius();
   app.innerHTML = `
     <header class="top">
       <div class="grow">
@@ -2434,10 +2595,9 @@ function locate(force) {
 
 function setRadius(r) {
   mapState.radius = r;
-  store.set('mapRadius', r);
+  mapState.picked = true;
   document.querySelectorAll('[data-radius]').forEach((b) => b.classList.toggle('active', +b.dataset.radius === r));
   if (!mapState.map || !mapState.pos) return;
-  mapState.places = mapState.places?.filter((p) => p.dist <= r) ?? null;
   searchShops();
 }
 
@@ -2455,6 +2615,7 @@ function searchShops() {
   const map = mapState.map;
   if (!map || !mapState.pos) return;
   stopScan();
+  mapState.places = mapState.places?.filter((p) => p.dist <= mapState.radius) ?? null;
   mapState.scanned = 0;
   mapState.moved = false;
   const radius = mapState.radius;
