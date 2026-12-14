@@ -1,20 +1,61 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
+// ───────────── Íconos de línea (toman el color del texto) ─────────────
+const ICON_PATHS = {
+  cart: '<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2 3h3l2.6 12.2a1 1 0 0 0 1 .8h9.7a1 1 0 0 0 1-.8L21 7H6"/>',
+  map: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/>',
+  tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.4"/>',
+  settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
+  send: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+  note: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+  pin: '<path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/>',
+  locate: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  card: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>',
+  star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3l-5.5 2.9 1-6.2L3 9.6l6.2-.9z"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/>',
+  // Categorías
+  leaf: '<path d="M5 19C5 11 10 5 20 4c-1 10-7 15-15 15z"/><path d="M5 19l8-8"/>',
+  meat: '<path d="M15 4c3.5.5 6 3.5 5 8-1 5-6 8-11 8-3 0-5-1.5-5-4 0-3 3-4 4-6.5S9 5 11 4.3 13.5 3.8 15 4z"/><circle cx="14.5" cy="10" r="2.2"/>',
+  milk: '<path d="M8 2h8v3l2 4v13H6V9l2-4z"/><path d="M6 9h12M8 5h8"/>',
+  bread: '<path d="M5 20v-9a3.5 3.5 0 0 1 0-7h14a3.5 3.5 0 0 1 0 7v9z"/><path d="M9 8v3M12 8v3M15 8v3"/>',
+  can: '<path d="M6 5h12v15a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1z"/><path d="M5 3h14M6 10h12M6 16h12"/>',
+  bottle: '<path d="M10 2h4v4l2 3v12a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9l2-3z"/><path d="M8 13h8"/>',
+  snow: '<path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7"/><path d="m9 4 3 2 3-2M9 20l3-2 3 2"/>',
+  sparkle: '<path d="M11 3l1.8 4.7 4.7 1.8-4.7 1.8L11 16l-1.8-4.7L4.5 9.5l4.7-1.8z"/><path d="M19 14l.7 1.8 1.8.7-1.8.7L19 19l-.7-1.8-1.8-.7 1.8-.7z"/>',
+  soap: '<path d="M7 11h10v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M10 11V8h4v3M12 8V4h4"/>',
+  bag: '<path d="M5 8h14l-1 13H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+};
+const icon = (name, size = 18) =>
+  `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] || ''}</svg>`;
+
+// emoji: solo para el mensaje de WhatsApp; svg: el ícono de la app
 const CATEGORIES = [
-  { name: 'Verdulería', icon: '🥬' },
-  { name: 'Carnicería', icon: '🥩' },
-  { name: 'Lácteos', icon: '🧀' },
-  { name: 'Panadería', icon: '🥖' },
-  { name: 'Almacén', icon: '🥫' },
-  { name: 'Bebidas', icon: '🥤' },
-  { name: 'Congelados', icon: '🧊' },
-  { name: 'Limpieza', icon: '🧽' },
-  { name: 'Higiene', icon: '🧴' },
-  { name: 'Otros', icon: '🛒' },
+  { name: 'Verdulería', emoji: '🥬', svg: 'leaf' },
+  { name: 'Carnicería', emoji: '🥩', svg: 'meat' },
+  { name: 'Lácteos', emoji: '🧀', svg: 'milk' },
+  { name: 'Panadería', emoji: '🥖', svg: 'bread' },
+  { name: 'Almacén', emoji: '🥫', svg: 'can' },
+  { name: 'Bebidas', emoji: '🥤', svg: 'bottle' },
+  { name: 'Congelados', emoji: '🧊', svg: 'snow' },
+  { name: 'Limpieza', emoji: '🧽', svg: 'sparkle' },
+  { name: 'Higiene', emoji: '🧴', svg: 'soap' },
+  { name: 'Otros', emoji: '🛒', svg: 'bag' },
 ];
+const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 24;
+const APP_VERSION = 25;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -115,9 +156,9 @@ function sheet({ title, message, input, confirmText = 'Aceptar', cancelText = 'C
 
 // ───────────── Tema claro / oscuro ─────────────
 const THEMES = [
-  { key: 'light', icon: '☀️', label: 'Claro' },
-  { key: 'dark', icon: '🌙', label: 'Oscuro' },
-  { key: 'auto', icon: '📱', label: 'Automático' },
+  { key: 'light', icon: icon('sun'), label: 'Claro' },
+  { key: 'dark', icon: icon('moon'), label: 'Oscuro' },
+  { key: 'auto', icon: icon('phone'), label: 'Automático' },
 ];
 const darkQuery = matchMedia('(prefers-color-scheme: dark)');
 
@@ -239,21 +280,21 @@ function renderInstall() {
   let text;
   let action = '';
   if (installPrompt) {
-    text = '📲 Instalá la app en tu celular';
+    text = 'Instalá la app en tu celular';
     action = `<button class="btn primary small" id="install-btn">Instalar</button>`;
   } else if (isAndroid && !isRealChrome) {
-    text = '📲 Para instalar la app, abrila en Chrome';
+    text = 'Para instalar la app, abrila en Chrome';
     const url = new URL(appLink());
     action = `<a class="btn primary small" href="intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=com.android.chrome;end">Abrir en Chrome</a>`;
   } else if (isAndroid) {
-    text = '📲 Para instalarla: tocá ⋮ arriba a la derecha → "Agregar a pantalla principal"';
+    text = 'Para instalarla: tocá ⋮ arriba a la derecha → "Agregar a pantalla principal"';
   } else if (!isRealSafari) {
-    text = '📲 Para instalarla, abrí este link en Safari';
+    text = 'Para instalarla, abrí este link en Safari';
     action = `<button class="btn primary small" id="copy-link">Copiar link</button>`;
   } else {
-    text = '📲 Para instalarla: tocá ⬆️ (compartir) → "Agregar a inicio"';
+    text = 'Para instalarla: tocá Compartir → "Agregar a inicio"';
   }
-  installBar.innerHTML = `<span class="grow">${text}</span>${action}<button class="del" id="install-close" aria-label="Cerrar">×</button>`;
+  installBar.innerHTML = `${icon('download', 20)}<span class="grow">${text}</span>${action}<button class="del" id="install-close" aria-label="Cerrar">${icon('x', 16)}</button>`;
   installBar.hidden = false;
 
   document.getElementById('install-close').onclick = () => {
@@ -352,7 +393,7 @@ function renderAuth() {
       });
       if (error) fail(error);
       else if (!data.session) {
-        form.outerHTML = `<div class="card center"><h2>📬 Revisá tu email</h2><p>Te mandamos un link para confirmar la cuenta. Después volvé y entrá.</p></div>`;
+        form.outerHTML = `<div class="card center"><h2>${icon('mail', 20)} Revisá tu email</h2><p>Te mandamos un link para confirmar la cuenta. Después volvé y entrá.</p></div>`;
         return;
       }
     } else {
@@ -384,7 +425,7 @@ function renderGroups() {
     <header class="top">
       <div class="grow">
         <h1>Mis listas</h1>
-        <p class="muted">Hola, ${esc(state.profile?.display_name)} 👋</p>
+        <p class="muted">Hola, ${esc(state.profile?.display_name)}</p>
       </div>
     </header>
 
@@ -519,7 +560,7 @@ function renderGroup() {
 
   app.innerHTML = `
     <header class="top">
-      <button class="btn ghost icon" id="back" aria-label="Volver">←</button>
+      <button class="btn ghost icon" id="back" aria-label="Volver">${icon('back', 22)}</button>
       <div class="grow">
         <h1>${esc(g.name)}</h1>
         <div id="members" class="members"></div>
@@ -528,8 +569,8 @@ function renderGroup() {
     </header>
 
     <div class="group-actions">
-      <button class="btn small" id="shop-mode">🛒 Modo súper</button>
-      <button class="btn small" id="share-wa">📤 Mandar por WhatsApp</button>
+      <button class="btn small" id="shop-mode">${icon('cart', 16)} Modo súper</button>
+      <button class="btn small" id="share-wa">${icon('send', 16)} Mandar por WhatsApp</button>
     </div>
 
     <form id="add-form" class="card add">
@@ -538,12 +579,12 @@ function renderGroup() {
           <input name="name" placeholder="¿Qué hay que comprar?" required maxlength="100" autocomplete="off">
           <div id="suggest" class="suggest" hidden></div>
         </div>
-        ${SpeechRec ? '<button type="button" class="btn mic" id="mic" aria-label="Dictar con la voz">' + MIC_SVG + '</button>' : ''}
+        ${SpeechRec ? '<button type="button" class="btn mic" id="mic" aria-label="Dictar con la voz">' + icon('mic', 20) + '</button>' : ''}
       </div>
       <div class="row">
         <input name="quantity" placeholder="Cantidad" maxlength="30" autocomplete="off" class="qty">
         <select name="category" aria-label="Categoría">
-          ${CATEGORIES.map((c) => `<option value="${c.name}" ${c.name === lastCat ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('')}
+          ${CATEGORIES.map((c) => `<option value="${c.name}" ${c.name === lastCat ? 'selected' : ''}>${c.name}</option>`).join('')}
         </select>
         <button class="btn primary">Agregar</button>
       </div>
@@ -617,8 +658,8 @@ function renderSuggestions(text) {
     .slice(0, 5);
   el.hidden = !matches.length;
   el.innerHTML = matches.map((h) => {
-    const icon = CATEGORIES.find((c) => c.name === h.category)?.icon ?? '🛒';
-    return `<button type="button" data-key="${esc(h.name_key)}">${icon} ${esc(h.name)}${h.quantity ? ` <span class="muted">· ${esc(h.quantity)}</span>` : ''}</button>`;
+    const ic = catIcon(h.category);
+    return `<button type="button" data-key="${esc(h.name_key)}">${ic} ${esc(h.name)}${h.quantity ? ` <span class="muted">· ${esc(h.quantity)}</span>` : ''}</button>`;
   }).join('');
 }
 
@@ -628,7 +669,6 @@ function addFromHistory(h) {
 
 // ───────────── Dictar con la voz ─────────────
 // "dos kilos de papa" → Papa · 2 kilos (en los campos, sin agregar)
-const MIC_SVG = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v4"/><path d="M8 21h8"/></svg>';
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognition = null;
 
@@ -712,7 +752,7 @@ function setShopMode(on) {
   keepScreenOn(on);
   const btn = document.getElementById('shop-mode');
   if (btn) {
-    btn.textContent = on ? '✓ Salir del modo súper' : '🛒 Modo súper';
+    btn.innerHTML = on ? `${icon('check', 16)} Salir del modo súper` : `${icon('cart', 16)} Modo súper`;
     btn.classList.toggle('primary', on);
   }
   if (on) toast('Modo súper: la pantalla no se va a apagar');
@@ -726,7 +766,7 @@ function shareWhatsApp() {
   for (const c of CATEGORIES) {
     const items = pending.filter((i) => categoryOf(i) === c.name);
     if (!items.length) continue;
-    lines.push('', `${c.icon} *${c.name}*`);
+    lines.push('', `${c.emoji} *${c.name}*`);
     for (const i of items) lines.push(`• ${i.name}${i.quantity ? ` (${i.quantity})` : ''}${i.note ? ` — ${i.note}` : ''}`);
   }
   window.open(`https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`, '_blank');
@@ -736,7 +776,7 @@ function renderMembers() {
   const el = document.getElementById('members');
   if (!el) return;
   el.innerHTML = state.members
-    .map((m) => `<span class="chip" title="${m.role === 'owner' ? 'Creó la lista' : 'Miembro'}">${m.role === 'owner' ? '★ ' : ''}${esc(m.id === uid() ? 'Vos' : m.name)}</span>`)
+    .map((m) => `<span class="chip" title="${m.role === 'owner' ? 'Creó la lista' : 'Miembro'}">${m.role === 'owner' ? icon('star', 12) : ''}${esc(m.id === uid() ? 'Vos' : m.name)}</span>`)
     .join('');
 }
 
@@ -759,22 +799,22 @@ function renderList() {
   if (!allSections.some((c) => c.name === state.filter)) state.filter = 'Todas';
   const showAll = state.filter === 'Todas';
   const sections = showAll ? allSections : allSections.filter((c) => c.name === state.filter);
-  const chips = [{ name: 'Todas', icon: '', items: pending }, ...allSections];
+  const chips = [{ name: 'Todas', items: pending }, ...allSections];
 
   el.innerHTML = `
     ${allSections.length > 1 ? `
       <div class="chips">
         ${chips.map((c) => `
           <button class="chip-btn ${c.name === state.filter ? 'active' : ''}" data-filter="${c.name}">
-            ${c.icon} ${c.name} <span>${c.items.length}</span>
+            ${c.svg ? catIcon(c.name, 14) : ''} ${c.name} <span>${c.items.length}</span>
           </button>`).join('')}
       </div>` : ''}
     ${sections.map((c) => `
       <section class="cat">
-        <h3>${c.icon} ${c.name} <span class="count">${c.items.length}</span></h3>
+        <h3>${catIcon(c.name, 15)} ${c.name} <span class="count">${c.items.length}</span></h3>
         <ul>${c.items.map(itemRow).join('')}</ul>
       </section>`).join('')}
-    ${pending.length ? '' : `<div class="empty">✅ ¡Está todo comprado!</div>`}
+    ${pending.length ? '' : `<div class="empty">${icon('checkCircle', 18)} ¡Está todo comprado!</div>`}
     ${done.length && showAll ? `
       <section class="cat bought">
         <h3>Comprados <span class="count">${done.length}</span><button class="link" id="clear-done">Borrar comprados</button></h3>
@@ -786,14 +826,14 @@ function itemRow(i) {
   const meta = i.checked ? `comprado por ${esc(nameOf(i.checked_by))}` : `agregado por ${esc(nameOf(i.added_by))}`;
   return `
     <li class="item ${i.checked ? 'checked' : ''}" data-id="${i.id}">
-      <button class="check" data-action="toggle" aria-label="${i.checked ? 'Desmarcar' : 'Marcar como comprado'}">${i.checked ? '✓' : ''}</button>
+      <button class="check" data-action="toggle" aria-label="${i.checked ? 'Desmarcar' : 'Marcar como comprado'}">${i.checked ? icon('check', 16) : ''}</button>
       <div class="info" data-action="toggle">
         <span class="name">${esc(i.name)}${i.quantity ? ` <span class="qty-tag">${esc(i.quantity)}</span>` : ''}</span>
-        ${i.note ? `<span class="note">📝 ${esc(i.note)}</span>` : ''}
+        ${i.note ? `<span class="note">${icon('note', 13)} ${esc(i.note)}</span>` : ''}
         <span class="meta">${meta}</span>
       </div>
-      <button class="del note-btn" data-action="note" aria-label="${i.note ? 'Editar nota' : 'Agregar nota'}">📝</button>
-      <button class="del" data-action="delete" aria-label="Borrar">×</button>
+      <button class="del note-btn" data-action="note" aria-label="${i.note ? 'Editar nota' : 'Agregar nota'}">${icon('note', 18)}</button>
+      <button class="del" data-action="delete" aria-label="Borrar">${icon('x', 18)}</button>
     </li>`;
 }
 
@@ -922,10 +962,10 @@ const tabs = document.getElementById('tabs');
 function renderTabs() {
   tabs.hidden = !state.session;
   tabs.innerHTML = `
-    <button class="${state.tab === 'list' ? 'active' : ''}" data-tab="list" aria-label="Lista de compras"><span>🛒</span></button>
-    <button class="${state.tab === 'map' ? 'active' : ''}" data-tab="map" aria-label="Mapa de comercios"><span>🗺️</span></button>
-    <button class="${state.tab === 'promos' ? 'active' : ''}" data-tab="promos" aria-label="Promos y descuentos"><span>🏷️</span>${expiringPromos().length ? '<i class="dot"></i>' : ''}</button>
-    <button class="${state.tab === 'settings' ? 'active' : ''}" data-tab="settings" aria-label="Ajustes"><span>⚙️</span></button>`;
+    <button class="${state.tab === 'list' ? 'active' : ''}" data-tab="list" aria-label="Lista de compras"><span>${icon('cart', 24)}</span></button>
+    <button class="${state.tab === 'map' ? 'active' : ''}" data-tab="map" aria-label="Mapa de comercios"><span>${icon('map', 24)}</span></button>
+    <button class="${state.tab === 'promos' ? 'active' : ''}" data-tab="promos" aria-label="Promos y descuentos"><span>${icon('tag', 24)}</span>${expiringPromos().length ? '<i class="dot"></i>' : ''}</button>
+    <button class="${state.tab === 'settings' ? 'active' : ''}" data-tab="settings" aria-label="Ajustes"><span>${icon('settings', 24)}</span></button>`;
 }
 
 // ───────────── Ajustes ─────────────
@@ -1001,11 +1041,11 @@ const CART_SVG = `<svg viewBox="100 130 330 290" width="26" height="26" aria-hid
   <circle cx="226" cy="376" r="28" fill="currentColor"/><circle cx="352" cy="376" r="28" fill="currentColor"/></svg>`;
 
 const PLACE_TYPES = {
-  supermarket: { label: 'Supermercado', plural: 'Súper', icon: '🛒', pin: CART_SVG, color: '#16a34a' },
-  greengrocer: { label: 'Verdulería', plural: 'Verdulerías', icon: '🥬', color: '#84cc16' },
-  convenience: { label: 'Almacén', plural: 'Almacenes', icon: '🥫', color: '#f59e0b' },
-  butcher: { label: 'Carnicería', plural: 'Carnicerías', icon: '🥩', color: '#dc2626' },
-  bakery: { label: 'Panadería', plural: 'Panaderías', icon: '🥖', color: '#b45309' },
+  supermarket: { label: 'Supermercado', plural: 'Súper', icon: '🛒', svg: 'cart', pin: CART_SVG, color: '#16a34a' },
+  greengrocer: { label: 'Verdulería', plural: 'Verdulerías', icon: '🥬', svg: 'leaf', color: '#84cc16' },
+  convenience: { label: 'Almacén', plural: 'Almacenes', icon: '🥫', svg: 'can', color: '#f59e0b' },
+  butcher: { label: 'Carnicería', plural: 'Carnicerías', icon: '🥩', svg: 'meat', color: '#dc2626' },
+  bakery: { label: 'Panadería', plural: 'Panaderías', icon: '🥖', svg: 'bread', color: '#b45309' },
 };
 const pinHtml = (type, hasPromo) => {
   const t = PLACE_TYPES[type];
@@ -1072,7 +1112,7 @@ async function renderMap() {
         <h1>Comercios cerca</h1>
         <p class="muted" id="map-status">Cargando mapa…</p>
       </div>
-      <button class="btn small" id="relocate">📍 Actualizar</button>
+      <button class="btn small" id="relocate">${icon('locate', 16)} Actualizar</button>
     </header>
     <div class="chips" id="place-filters"></div>
     <div id="map" class="map"></div>
@@ -1207,10 +1247,10 @@ function showMapsFallback() {
   const el = document.getElementById('places');
   if (!el || !mapState.pos) return;
   const [lat, lon] = mapState.pos;
-  const searches = [['🛒', 'supermercados'], ['🥬', 'verdulerías'], ['🥫', 'almacenes']];
-  el.innerHTML = searches.map(([icon, q]) => `
+  const searches = [['cart', 'supermercados'], ['leaf', 'verdulerías'], ['can', 'almacenes']];
+  el.innerHTML = searches.map(([name, q]) => `
     <li>
-      <span class="place-icon">${icon}</span>
+      <span class="place-icon" style="--c:var(--accent)">${icon(name, 20)}</span>
       <div class="info"><span class="name">Buscar ${q} en Google Maps</span></div>
       <a class="btn small" href="https://www.google.com/maps/search/${encodeURIComponent(q)}/@${lat},${lon},15z" target="_blank" rel="noopener">Abrir</a>
     </li>`).join('');
@@ -1223,7 +1263,7 @@ function placePopup(p) {
   const promos = todayPromosFor(p.name);
   const promoBox = promos.length ? `
     <div class="popup-promos">
-      <span class="popup-promos-title">💳 Promos de hoy</span>
+      <span class="popup-promos-title">${icon('card', 14)} Promos de hoy</span>
       ${promos.slice(0, 3).map((x) => `<span><strong>${x.percent}%</strong> ${esc(x.payment)}${x.cap ? ` · tope ${esc(x.cap)}` : ''}</span>`).join('')}
       ${promos.length > 3 ? `<span>y ${promos.length - 3} más</span>` : ''}
       <button class="link" data-goto-promos>Ver todas las promos →</button>
@@ -1257,7 +1297,7 @@ function drawPlaces() {
     `<button class="chip-btn ${mapState.filter === 'all' ? 'active' : ''}" data-pf="all">Todos <span>${all.length}</span></button>`,
     ...types.map(([key, t]) => `
       <button class="chip-btn ${mapState.filter === key ? 'active' : ''}" data-pf="${key}">
-        ${t.icon} ${t.plural} <span>${all.filter((p) => p.type === key).length}</span>
+        ${icon(t.svg, 14)} ${t.plural} <span>${all.filter((p) => p.type === key).length}</span>
       </button>`),
   ].join('');
 
@@ -1282,7 +1322,7 @@ function drawPlaces() {
 
   document.getElementById('places').innerHTML = shown.slice(0, 20).map((p) => `
     <li data-place="${p.id}">
-      <span class="place-icon" style="--c:${PLACE_TYPES[p.type].color}">${PLACE_TYPES[p.type].pin || PLACE_TYPES[p.type].icon}</span>
+      <span class="place-icon" style="--c:${PLACE_TYPES[p.type].color}">${icon(PLACE_TYPES[p.type].svg, 20)}</span>
       <div class="info">
         <span class="name">${esc(p.name)}</span>
         <span class="meta">${PLACE_TYPES[p.type].label} · ${fmtDist(p.dist)}</span>
@@ -1350,7 +1390,7 @@ function renderExpiry() {
   const list = expiringPromos();
   el.innerHTML = list.length ? `
     <details class="card reports expiry">
-      <summary>⏰ ${list.length} ${list.length === 1 ? 'promo vence' : 'promos vencen'} pronto</summary>
+      <summary>${icon('clock', 16)} ${list.length} ${list.length === 1 ? 'promo vence' : 'promos vencen'} pronto</summary>
       ${list.map((p) => `
         <div class="report" data-promo="${p.id}">
           <span class="name">${esc(chainName(p.chain))} · ${p.percent}% ${esc(p.payment)}</span>
@@ -1458,7 +1498,7 @@ function renderPromoList() {
   }
   el.innerHTML = chains.map((c) => `
     <section class="card promo-chain">
-      <h2>${esc(chainName(c.key))} ${nearby.has(c.key) ? '<span class="chip">📍 cerca tuyo</span>' : ''}</h2>
+      <h2>${esc(chainName(c.key))} ${nearby.has(c.key) ? `<span class="chip">${icon('pin', 12)} cerca tuyo</span>` : ''}</h2>
       ${c.promos.map(promoRow).join('')}
     </section>`).join('');
 }
@@ -1480,7 +1520,7 @@ function promoRow(p) {
         ${p.conditions ? `<span class="meta">${esc(p.conditions)}</span>` : ''}
         <div class="promo-actions">
           ${source ? `<a class="link" href="${esc(source)}" target="_blank" rel="noopener">Fuente</a>` : ''}
-          <button class="link" data-act="report">⚠️ Avisar error</button>
+          <button class="link" data-act="report">${icon('alert', 14)} Avisar error</button>
           ${state.isAdmin ? '<button class="link" data-act="edit">Editar</button><button class="link danger" data-act="delete">Borrar</button>' : ''}
         </div>
       </div>
@@ -1592,7 +1632,7 @@ async function loadReports() {
   }
   el.innerHTML = `
     <section class="card stack reports">
-      <h2>⚠️ Avisos de error <span class="count">${data.length}</span></h2>
+      <h2>${icon('alert', 18)} Avisos de error <span class="count">${data.length}</span></h2>
       ${data.map((r) => {
         const p = state.promos?.find((x) => x.id === r.promo_id);
         return `
