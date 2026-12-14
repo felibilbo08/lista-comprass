@@ -14,7 +14,7 @@ const CATEGORIES = [
   { name: 'Otros', icon: '🛒' },
 ];
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -191,7 +191,11 @@ async function checkForUpdate() {
   try {
     const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
     const { version } = await res.json();
-    if (version > APP_VERSION) location.reload();
+    // Recarga una sola vez por versión, para que nunca quede recargando en bucle
+    if (version > APP_VERSION && sessionStorage.getItem('reloadedFor') !== String(version)) {
+      sessionStorage.setItem('reloadedFor', String(version));
+      location.reload();
+    }
   } catch {}
 }
 checkForUpdate();
