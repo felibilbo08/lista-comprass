@@ -25,6 +25,9 @@ const ICON_PATHS = {
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  cloudOff: '<path d="M3 3l18 18"/><path d="M8.5 8.6A5 5 0 0 0 7 18h10c.6 0 1.2-.1 1.7-.3M11 6.1a5.5 5.5 0 0 1 6.6 4A3.8 3.8 0 0 1 21 14c0 .9-.3 1.7-.8 2.3"/>',
+  refresh: '<path d="M20 11a8 8 0 0 0-14.6-4.4L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.6 4.4L20 16"/><path d="M20 21v-5h-5"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
   sort: '<path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/>',
   grip: '<path d="M4 8h16M4 12h16M4 16h16"/>',
   mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/>',
@@ -67,7 +70,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -95,6 +98,125 @@ function debounce(fn, ms) {
   let t;
   return () => { clearTimeout(t); t = setTimeout(fn, ms); };
 }
+
+// ───────────── Sin señal ─────────────
+// Lo último que se bajó de cada lista queda guardado en el celular (claves "c:..."), y los cambios
+// hechos sin conexión esperan en una cola ("outbox") hasta que vuelve la señal.
+const cacheGet = (k) => {
+  try { return JSON.parse(store.get(`c:${k}`)); } catch { return null; }
+};
+const cacheSet = (k, v) => store.set(`c:${k}`, JSON.stringify(v));
+function clearLocalData() {
+  try {
+    Object.keys(localStorage).filter((k) => k.startsWith('c:')).forEach((k) => localStorage.removeItem(k));
+  } catch {}
+  outbox = [];
+  saveOutbox();
+}
+
+const isNetworkError = (error) => !navigator.onLine || /fetch|network|load failed|timeout/i.test(error?.message || String(error || ''));
+const newId = () => crypto.randomUUID?.() ?? 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+  const r = (Math.random() * 16) | 0;
+  return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+});
+
+let outbox = (() => {
+  try { return JSON.parse(store.get('outbox')) || []; } catch { return []; }
+})();
+let netDown = false;
+let syncing = false;
+function saveOutbox() {
+  store.set('outbox', outbox.length ? JSON.stringify(outbox) : null);
+}
+
+async function runOp(op) {
+  if (op.op === 'insert') {
+    const { error } = await sb.from('items').insert(op.row);
+    return error?.code === '23505' ? null : error; // ya se había subido
+  }
+  if (op.op === 'update') return (await sb.from('items').update(op.changes).eq('id', op.id)).error;
+  if (op.op === 'delete') return (await sb.from('items').delete().in('id', op.ids)).error;
+  if (op.op === 'favorite') return (await sb.rpc('set_favorite', { p_group: op.group, p_name: op.name, p_fav: op.fav })).error;
+  return null;
+}
+
+// Sube los cambios pendientes en orden. Si no hay señal, frena y reintenta más tarde.
+async function sync() {
+  if (syncing || !outbox.length || !state.session) return renderNet();
+  syncing = true;
+  let synced = false;
+  try {
+    while (outbox.length) {
+      let error;
+      try {
+        error = await runOp(outbox[0]);
+      } catch (e) {
+        error = e;
+      }
+      if (error && isNetworkError(error)) {
+        netDown = true;
+        break;
+      }
+      if (error) fail(error); // error de verdad (no de señal): se descarta ese cambio
+      netDown = false;
+      outbox.shift();
+      saveOutbox();
+      synced = true;
+    }
+  } finally {
+    syncing = false;
+  }
+  renderNet();
+  if (synced && state.group) {
+    loadItems();
+    loadHistory();
+  }
+}
+
+function queue(op) {
+  outbox.push(op);
+  saveOutbox();
+  sync();
+}
+
+// Aplica sobre lo que vino del servidor los cambios que todavía no se subieron
+function withPending(items, gid) {
+  let list = [...items];
+  for (const op of outbox) {
+    if (op.op === 'insert' && op.row.group_id === gid && !list.some((i) => i.id === op.row.id)) list.push({ ...op.local });
+    if (op.op === 'update') list = list.map((i) => (i.id === op.id ? { ...i, ...op.local } : i));
+    if (op.op === 'delete') list = list.filter((i) => !op.ids.includes(i.id));
+  }
+  return list;
+}
+
+// Cartelito arriba: "Sin conexión" o "Sincronizando…"
+function renderNet() {
+  let el = document.getElementById('net');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'net';
+    el.className = 'net';
+    document.body.append(el);
+  }
+  const offline = !navigator.onLine || netDown;
+  const pending = outbox.length;
+  el.hidden = !state.session || (!offline && !pending);
+  el.innerHTML = offline
+    ? `${icon('cloudOff', 15)} Sin conexión${pending ? ` · ${pending} sin subir` : ''}`
+    : `${icon('refresh', 15)} Sincronizando…`;
+}
+
+window.addEventListener('online', () => {
+  netDown = false;
+  sync();
+  if (state.group) {
+    loadItems();
+    loadMembers();
+  }
+});
+window.addEventListener('offline', renderNet);
+setInterval(() => outbox.length && sync(), 15000);
 
 // action opcional: { label, onClick } — p. ej. "Deshacer"
 function toast(msg, action) {
@@ -233,6 +355,7 @@ sb.auth.onAuthStateChange((_event, session) => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   checkForUpdate();
+  sync();
   if (state.group) {
     loadItems();
     loadMembers();
@@ -344,10 +467,14 @@ async function afterAuth() {
   }
   app.innerHTML = '<p class="loading">Cargando…</p>';
 
-  const { data: profile } = await sb.from('profiles').select('*').eq('id', uid()).single();
-  state.profile = profile;
-  const { data: admin } = await sb.rpc('is_promo_admin');
-  state.isAdmin = admin === true;
+  // Sin señal se usa lo último guardado en el celular
+  const { data: profile, error: profileError } = await sb.from('profiles').select('*').eq('id', uid()).single();
+  state.profile = profileError ? cacheGet('profile') : profile;
+  if (!profileError) cacheSet('profile', profile);
+  const { data: admin, error: adminError } = await sb.rpc('is_promo_admin');
+  state.isAdmin = adminError ? cacheGet('isAdmin') === true : admin === true;
+  if (!adminError) cacheSet('isAdmin', state.isAdmin);
+  sync();
   state.promos = null;
   // Al administrador se le marca la pestaña de promos si hay que actualizar alguna
   if (state.isAdmin) loadPromos().then(renderTabs);
@@ -423,8 +550,15 @@ async function loadGroups() {
     .select('*, items(count)')
     .eq('items.checked', false)
     .order('created_at');
-  if (error) return fail(error);
+  if (error) {
+    if (!isNetworkError(error)) return fail(error);
+    netDown = true;
+    renderNet();
+    state.groups = cacheGet('groups') || state.groups;
+    return;
+  }
   state.groups = data;
+  cacheSet('groups', data);
 }
 
 function renderGroups() {
@@ -501,11 +635,17 @@ async function openGroup(id) {
   if (!state.group) return renderGroups();
   store.set('lastGroup', id);
   state.filter = 'Todas';
-  state.items = [];
-  state.members = [];
-  state.history = [];
+  // Se muestra al instante lo guardado en el celular y después se actualiza con el servidor
+  const cachedItems = cacheGet(`items:${id}`);
+  state.items = cachedItems ? withPending(cachedItems, id) : [];
+  state.members = cacheGet(`members:${id}`) || [];
+  state.history = cacheGet(`history:${id}`) || [];
   setShopMode(false);
   renderGroup();
+  if (cachedItems) {
+    renderMembers();
+    renderList();
+  }
   subscribe(id);
   await Promise.all([loadItems(), loadMembers(), loadHistory()]);
 }
@@ -516,16 +656,31 @@ async function loadHistory() {
   const { data, error } = await sb.from('item_history').select('*').eq('group_id', gid).order('times', { ascending: false });
   if (error) return console.error(error);
   if (state.group?.id !== gid) return;
+  // Los favoritos marcados sin señal se mantienen hasta que se suben
+  for (const op of outbox) {
+    if (op.op !== 'favorite' || op.group !== gid) continue;
+    const h = data.find((x) => x.name_key === op.name.trim().toLowerCase());
+    if (h) h.favorite = op.fav;
+  }
   state.history = data;
+  cacheSet(`history:${gid}`, data);
 }
 
 async function loadItems() {
   const gid = state.group?.id;
   if (!gid) return;
   const { data, error } = await sb.from('items').select('*').eq('group_id', gid).order('created_at');
-  if (error) return fail(error);
   if (state.group?.id !== gid) return;
-  state.items = data;
+  if (error) {
+    if (!isNetworkError(error)) return fail(error);
+    netDown = true;
+    renderNet();
+    return; // se queda con lo que ya se ve en pantalla
+  }
+  netDown = false;
+  renderNet();
+  cacheSet(`items:${gid}`, data);
+  state.items = withPending(data, gid);
   renderList();
 }
 
@@ -537,7 +692,7 @@ async function loadMembers() {
     .select('user_id, role, profiles(display_name)')
     .eq('group_id', gid)
     .order('joined_at');
-  if (error) return fail(error);
+  if (error) return isNetworkError(error) ? null : fail(error);
   if (state.group?.id !== gid) return;
   if (!data.some((m) => m.user_id === uid())) {
     toast('Ya no formás parte de esta lista');
@@ -545,6 +700,7 @@ async function loadMembers() {
     return renderGroups();
   }
   state.members = data.map((m) => ({ id: m.user_id, role: m.role, name: m.profiles?.display_name ?? '?' }));
+  cacheSet(`members:${gid}`, state.members);
   renderMembers();
   renderList();
 }
@@ -574,7 +730,7 @@ function renderGroup() {
     <header class="top">
       <button class="btn ghost icon" id="back" aria-label="Volver">${icon('back', 22)}</button>
       <div class="grow">
-        <h1>${esc(g.name)}</h1>
+        <h1 class="title-row"><span id="group-title">${esc(g.name)}</span>${isOwner ? `<button class="link title-edit" id="rename" aria-label="Cambiar nombre">${icon('note', 16)}</button>` : ''}</h1>
         <div id="members" class="members"></div>
       </div>
       <button class="btn small" id="invite">Invitar</button>
@@ -582,8 +738,9 @@ function renderGroup() {
 
     <div class="group-actions">
       <button class="btn small" id="shop-mode">${icon('cart', 16)} Modo súper</button>
+      <button class="btn small" id="favs">${icon('star', 16)} Favoritos</button>
       <button class="btn small" id="sort-cats">${icon('sort', 16)} Ordenar</button>
-      <button class="btn small" id="share-wa">${icon('send', 16)} Mandar por WhatsApp</button>
+      <button class="btn small" id="share-wa">${icon('send', 16)} WhatsApp</button>
     </div>
 
     <form id="add-form" class="card add">
@@ -617,6 +774,12 @@ function renderGroup() {
   document.getElementById('shop-mode').onclick = () => setShopMode(!state.shopMode);
   document.getElementById('share-wa').onclick = shareWhatsApp;
   document.getElementById('sort-cats').onclick = openSortDialog;
+  document.getElementById('favs').onclick = openFavorites;
+  document.getElementById('rename')?.addEventListener('click', renameGroup);
+  document.getElementById('members').onclick = (e) => {
+    const id = e.target.closest('[data-member]')?.dataset.member;
+    if (id) removeMember(id);
+  };
   document.getElementById('mic')?.addEventListener('click', toggleVoice);
 
   const form = document.getElementById('add-form');
@@ -956,9 +1119,86 @@ function shareWhatsApp() {
 function renderMembers() {
   const el = document.getElementById('members');
   if (!el) return;
+  // Quien creó la lista puede tocar a otro miembro para sacarlo
+  const canRemove = state.group?.created_by === uid();
   el.innerHTML = state.members
-    .map((m) => `<span class="chip" title="${m.role === 'owner' ? 'Creó la lista' : 'Miembro'}">${m.role === 'owner' ? icon('star', 12) : ''}${esc(m.id === uid() ? 'Vos' : m.name)}</span>`)
+    .map((m) => {
+      const label = `${m.role === 'owner' ? icon('star', 12) : ''}${esc(m.id === uid() ? 'Vos' : m.name)}`;
+      return canRemove && m.id !== uid()
+        ? `<button type="button" class="chip chip-member" data-member="${m.id}" aria-label="Sacar a ${esc(m.name)}">${label}</button>`
+        : `<span class="chip" title="${m.role === 'owner' ? 'Creó la lista' : 'Miembro'}">${label}</span>`;
+    })
     .join('');
+}
+
+// ───────────── Favoritos ─────────────
+// Cartel con los favoritos de la lista: se tilda lo que falta y recién ahí se agrega
+function openFavorites() {
+  const rank = new Map(orderedCategories().map((c, i) => [c.name, i]));
+  const favs = state.history
+    .filter((h) => h.favorite)
+    .sort((a, b) => (rank.get(a.category) ?? 99) - (rank.get(b.category) ?? 99) || a.name.localeCompare(b.name));
+  const rows = favs.map((h) => {
+    const inList = isPending(h.name);
+    return `
+      <li>
+        <label class="fav-row ${inList ? 'disabled' : ''}">
+          <input type="checkbox" name="fav" value="${esc(h.name_key)}" ${inList ? 'disabled' : ''}>
+          ${catIcon(h.category, 18)}
+          <span class="grow">${esc(h.name)}${inList ? ' <span class="muted">· ya está</span>' : ''}</span>
+          ${h.quantity ? `<span class="muted">${esc(h.quantity)}</span>` : ''}
+        </label>
+      </li>`;
+  }).join('');
+
+  const { form, close } = openDialog('Favoritos', `
+    <h2>Favoritos</h2>
+    ${favs.length
+      ? `<ul class="fav-list">${rows}</ul>`
+      : `<p class="muted">Tocá la ${icon('star', 14)} al editar un producto para sumarlo acá.</p>`}
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>${favs.length ? 'Cancelar' : 'Cerrar'}</button>
+      ${favs.length ? '<button class="btn primary" disabled>Agregar</button>' : ''}
+    </div>`);
+  form.classList.add('fav-sheet');
+  const btn = form.querySelector('.btn.primary');
+  const checked = () => [...form.querySelectorAll('input[name=fav]:checked')];
+  form.onchange = () => {
+    const n = checked().length;
+    btn.disabled = !n;
+    btn.textContent = n ? `Agregar ${n}` : 'Agregar';
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const picked = checked().map((i) => state.history.find((h) => h.name_key === i.value)).filter(Boolean);
+    close();
+    picked.forEach((h) => insertItem({ name: h.name, quantity: h.quantity, category: h.category }));
+    if (picked.length) toast(`Agregaste ${picked.length} favorito${picked.length === 1 ? '' : 's'}`);
+  };
+}
+
+// ───────────── Nombre de la lista y miembros (solo quien la creó) ─────────────
+async function renameGroup() {
+  const g = state.group;
+  const name = (await sheet({ title: 'Nombre de la lista', input: { value: g.name, maxlength: 60 }, confirmText: 'Guardar' }))?.trim();
+  if (!name || name === g.name) return;
+  const { error } = await sb.from('groups').update({ name }).eq('id', g.id);
+  if (error) return fail(isNetworkError(error) ? { message: 'Sin conexión: probá de nuevo cuando vuelva la señal' } : error);
+  g.name = name;
+  const title = document.getElementById('group-title');
+  if (title) title.textContent = name;
+  toast('Nombre cambiado');
+}
+
+async function removeMember(memberId) {
+  const m = state.members.find((x) => x.id === memberId);
+  if (!m) return;
+  const ok = await sheet({ title: `¿Sacar a ${m.name} de la lista?`, confirmText: 'Sacar', danger: true });
+  if (!ok) return;
+  const { error } = await sb.rpc('remove_member', { p_group: state.group.id, p_user: memberId });
+  if (error) return fail(isNetworkError(error) ? { message: 'Sin conexión: probá de nuevo cuando vuelva la señal' } : error);
+  toast(`${m.name} ya no está en la lista`);
+  loadMembers();
 }
 
 function renderList() {
@@ -1037,15 +1277,12 @@ async function addItem(form) {
 async function insertItem({ name, quantity, category }) {
   if (isPending(name)) return toast(`"${name}" ya está en la lista`);
   if (state.filter !== 'Todas' && state.filter !== category) state.filter = 'Todas';
-  const { data, error } = await sb
-    .from('items')
-    .insert({ group_id: state.group.id, name, quantity: quantity || null, category, added_by: uid() })
-    .select()
-    .single();
-  if (error) return fail(error);
-  if (!state.items.some((i) => i.id === data.id)) state.items.push(data);
+  // El id se crea acá, así el producto aparece al instante aunque no haya señal
+  const row = { id: newId(), group_id: state.group.id, name, quantity: quantity || null, category, added_by: uid() };
+  const local = { ...row, checked: false, checked_by: null, checked_at: null, note: null, created_at: new Date().toISOString() };
+  state.items.push(local);
   renderList();
-  loadHistory(); // el historial se actualiza solo en la base; se trae de nuevo
+  queue({ op: 'insert', row, local }); // al subirse se vuelve a traer el historial
 }
 
 // Ventana centrada propia (la usan los editores que tienen más de un campo)
@@ -1075,8 +1312,14 @@ function editItem(id) {
   const item = state.items.find((i) => i.id === id);
   if (!item) return;
   const q = parseQty(item.quantity);
+  const oldName = item.name;
+  const wasFav = isFavorite(item.name);
+  let fav = wasFav;
   const { form, close } = openDialog('Editar producto', `
-    <h2>Editar</h2>
+    <div class="edit-head">
+      <h2>Editar</h2>
+      <button type="button" class="star-btn ${wasFav ? 'on' : ''}" aria-pressed="${wasFav}" aria-label="Favorito">${icon('star', 24)}</button>
+    </div>
     <input name="name" required maxlength="100" autocomplete="off" value="${esc(item.name)}" aria-label="Nombre">
     <div class="row">${qtyFields(item.quantity ? q : { unit: defaultUnit(categoryOf(item)) })}</div>
     <select name="category" aria-label="Categoría">${categoryOptions(categoryOf(item))}</select>
@@ -1085,6 +1328,13 @@ function editItem(id) {
       <button type="button" class="btn" data-cancel>Cancelar</button>
       <button class="btn primary">Guardar</button>
     </div>`);
+
+  const star = form.querySelector('.star-btn');
+  star.onclick = () => {
+    fav = !fav;
+    star.classList.toggle('on', fav);
+    star.setAttribute('aria-pressed', fav);
+  };
 
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -1102,19 +1352,36 @@ function editItem(id) {
     close();
     Object.assign(item, changes);
     renderList();
-    const { error } = await sb.from('items').update(changes).eq('id', id);
-    if (error) { fail(error); loadItems(); }
+    queue({ op: 'update', id, changes, local: changes });
+    if (fav !== wasFav || (fav && normalize(name) !== normalize(oldName))) setFavorite(name, fav, changes);
   };
 }
+
+// Marca o desmarca un favorito de la lista (queda guardado en el historial con su categoría y cantidad)
+function setFavorite(name, fav, { quantity, category } = {}) {
+  const gid = state.group.id;
+  const key = name.trim().toLowerCase();
+  let h = state.history.find((x) => x.name_key === key);
+  if (!h) {
+    h = { group_id: gid, name_key: key, name: name.trim(), quantity, category, times: 1 };
+    state.history.push(h);
+  }
+  h.favorite = fav;
+  if (category) Object.assign(h, { category, quantity });
+  queue({ op: 'favorite', group: gid, name, fav });
+  toast(fav ? `${name} está en favoritos` : `${name} ya no está en favoritos`);
+}
+
+const isFavorite = (name) => state.history.some((h) => h.favorite && normalize(h.name) === normalize(name));
 
 async function toggleItem(id) {
   const item = state.items.find((i) => i.id === id);
   if (!item) return;
   const checked = !item.checked;
-  Object.assign(item, { checked, checked_by: checked ? uid() : null, checked_at: checked ? new Date().toISOString() : null });
+  const local = { checked, checked_by: checked ? uid() : null, checked_at: checked ? new Date().toISOString() : null };
+  Object.assign(item, local);
   renderList();
-  const { error } = await sb.from('items').update({ checked }).eq('id', id);
-  if (error) { fail(error); loadItems(); }
+  queue({ op: 'update', id, changes: { checked }, local });
 }
 
 // Se oculta enseguida y se borra a los 5 segundos, salvo que toquen "Deshacer"
@@ -1122,9 +1389,8 @@ function deleteWithUndo(ids, message) {
   if (!ids.length) return;
   ids.forEach((id) => pendingDeletes.add(id));
   renderList();
-  const timer = setTimeout(async () => {
-    const { error } = await sb.from('items').delete().in('id', ids);
-    if (error) fail(error);
+  const timer = setTimeout(() => {
+    queue({ op: 'delete', ids });
     state.items = state.items.filter((i) => !ids.includes(i.id));
     ids.forEach((id) => pendingDeletes.delete(id));
     renderList();
@@ -1229,8 +1495,13 @@ function renderSettings() {
     const t = e.target.closest('[data-theme-opt]')?.dataset.themeOpt;
     if (t) setTheme(t);
   };
-  document.getElementById('logout').onclick = () => {
+  document.getElementById('logout').onclick = async () => {
+    if (outbox.length) {
+      const ok = await sheet({ title: 'Hay cambios sin subir', message: 'Se hicieron sin conexión y se van a perder si cerrás sesión ahora.', confirmText: 'Cerrar igual', danger: true });
+      if (!ok) return;
+    }
     store.set('lastGroup', null);
+    clearLocalData();
     sb.auth.signOut();
   };
   document.getElementById('change-pass').onclick = async () => {
