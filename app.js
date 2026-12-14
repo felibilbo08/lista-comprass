@@ -1,0 +1,1509 @@
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+
+const CATEGORIES = [
+  { name: 'Verdulería', icon: '🥬' },
+  { name: 'Carnicería', icon: '🥩' },
+  { name: 'Lácteos', icon: '🧀' },
+  { name: 'Panadería', icon: '🥖' },
+  { name: 'Almacén', icon: '🥫' },
+  { name: 'Bebidas', icon: '🥤' },
+  { name: 'Congelados', icon: '🧊' },
+  { name: 'Limpieza', icon: '🧽' },
+  { name: 'Higiene', icon: '🧴' },
+  { name: 'Otros', icon: '🛒' },
+];
+// Subir este número (y el de version.json) en cada publicación
+const APP_VERSION = 20;
+
+const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
+
+const app = document.getElementById('app');
+const state = { session: null, profile: null, groups: [], group: null, items: [], members: [], channel: null, authMode: 'login', filter: 'Todas', tab: 'list',
+  promos: null, isAdmin: false, promoDay: new Date().getDay(), history: [], shopMode: false };
+
+// Productos borrados que todavía se pueden "Deshacer" (se borran de verdad a los 5 segundos)
+const pendingDeletes = new Set();
+const visibleItems = () => state.items.filter((i) => !pendingDeletes.has(i.id));
+
+// ───────────── Utilidades ─────────────
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
+};
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const uid = () => state.session?.user?.id;
+
+const nameOf = (id) => (id === uid() ? 'vos' : state.members.find((m) => m.id === id)?.name ?? 'alguien');
+
+function debounce(fn, ms) {
+  let t;
+  return () => { clearTimeout(t); t = setTimeout(fn, ms); };
+}
+
+// action opcional: { label, onClick } — p. ej. "Deshacer"
+function toast(msg, action) {
+  document.querySelectorAll('.toast').forEach((t) => t.remove());
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.append(document.createTextNode(msg));
+  if (action) {
+    const btn = document.createElement('button');
+    btn.className = 'toast-action';
+    btn.textContent = action.label;
+    btn.onclick = () => {
+      action.onClick();
+      el.remove();
+    };
+    el.append(btn);
+  }
+  document.body.append(el);
+  setTimeout(() => el.remove(), action ? 5000 : 2800);
+}
+
+// Ventana propia que sube desde abajo, en lugar de prompt()/confirm() del navegador.
+// Devuelve el texto escrito (si hay input), true (si no hay input) o null si se cancela.
+// extra: botón adicional { label, value } — p. ej. "Quitar nota" que devuelve ''.
+function sheet({ title, message, input, confirmText = 'Aceptar', cancelText = 'Cancelar', danger = false, extra }) {
+  return new Promise((resolve) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'sheet-backdrop';
+    wrap.innerHTML = `
+      <form class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+        <h2>${esc(title)}</h2>
+        ${message ? `<p class="muted">${esc(message)}</p>` : ''}
+        ${input ? `<input name="field" maxlength="${input.maxlength || 200}" placeholder="${esc(input.placeholder || '')}" value="${esc(input.value || '')}" ${input.readonly ? 'readonly' : ''} autocomplete="off">` : ''}
+        <div class="sheet-actions">
+          ${extra ? `<button type="button" class="btn" data-extra>${esc(extra.label)}</button>` : ''}
+          <button type="button" class="btn" data-cancel>${esc(cancelText)}</button>
+          <button class="btn ${danger ? 'danger' : 'primary'}">${esc(confirmText)}</button>
+        </div>
+      </form>`;
+
+    const onKey = (e) => {
+      if (e.key === 'Escape') close(null);
+    };
+    function close(value) {
+      document.removeEventListener('keydown', onKey);
+      wrap.classList.add('closing');
+      setTimeout(() => wrap.remove(), 150);
+      resolve(value);
+    }
+    document.addEventListener('keydown', onKey);
+    wrap.addEventListener('click', (e) => {
+      if (e.target === wrap) close(null);
+    });
+    wrap.querySelector('[data-cancel]').onclick = () => close(null);
+    wrap.querySelector('[data-extra]')?.addEventListener('click', () => close(extra.value));
+
+    const form = wrap.querySelector('form');
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      close(input ? form.elements.field.value : true);
+    };
+    document.body.append(wrap);
+    const field = form.elements.field;
+    if (field) {
+      field.focus();
+      if (input.readonly) field.select();
+      else field.setSelectionRange(field.value.length, field.value.length);
+    }
+  });
+}
+
+// ───────────── Tema claro / oscuro ─────────────
+const THEMES = [
+  { key: 'light', icon: '☀️', label: 'Claro' },
+  { key: 'dark', icon: '🌙', label: 'Oscuro' },
+  { key: 'auto', icon: '📱', label: 'Automático' },
+];
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+
+function applyTheme(theme) {
+  if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  else delete document.documentElement.dataset.theme;
+  const dark = theme === 'dark' || (theme !== 'light' && darkQuery.matches);
+  // Barra del celular: verde en claro, oscura en oscuro
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0d1310' : '#16a34a');
+}
+const currentTheme = () => store.get('theme') || 'auto';
+applyTheme(currentTheme());
+darkQuery.addEventListener?.('change', () => applyTheme(currentTheme()));
+
+function setTheme(theme) {
+  store.set('theme', theme === 'auto' ? null : theme);
+  applyTheme(theme);
+  document.querySelectorAll('[data-theme-opt]').forEach((b) => b.classList.toggle('active', b.dataset.themeOpt === theme));
+}
+
+const ERRORS = {
+  'Invalid login credentials': 'Email o contraseña incorrectos',
+  'Email not confirmed': 'Todavía no confirmaste tu email. Revisá tu casilla.',
+  'User already registered': 'Ya existe una cuenta con ese email',
+};
+function fail(error) {
+  console.error(error);
+  toast(ERRORS[error?.message] || error?.message || 'Algo salió mal');
+}
+
+// ───────────── Arranque ─────────────
+if (SUPABASE_URL.includes('TU-PROYECTO') || SUPABASE_ANON_KEY.includes('TU-ANON-KEY')) {
+  app.innerHTML = `
+    <div class="card center">
+      <h2>Falta configurar</h2>
+      <p>Completá <code>config.js</code> con la URL y la clave <em>anon</em> de tu proyecto de Supabase (ver README.md).</p>
+    </div>`;
+  throw new Error('config.js sin completar');
+}
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+// Link de invitación: ?join=CODIGO (se guarda por si primero hay que iniciar sesión)
+const joinParam = new URLSearchParams(location.search).get('join');
+if (joinParam) {
+  store.set('pendingJoin', joinParam.toUpperCase());
+  history.replaceState(null, '', location.pathname);
+}
+
+let currentUid; // undefined hasta el primer evento, así siempre se renderiza algo
+sb.auth.onAuthStateChange((_event, session) => {
+  state.session = session;
+  const id = session?.user?.id ?? null;
+  if (id === currentUid) return;
+  currentUid = id;
+  setTimeout(afterAuth, 0); // fuera del callback para no bloquear el cliente de auth
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  checkForUpdate();
+  if (state.group) {
+    loadItems();
+    loadMembers();
+  }
+});
+
+// Android deja la app dormida en segundo plano: al volver, si hay versión nueva se recarga
+async function checkForUpdate() {
+  try {
+    const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    const { version } = await res.json();
+    if (version > APP_VERSION) location.reload();
+  } catch {}
+}
+checkForUpdate();
+
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+// ───────────── Instalación en el celular ─────────────
+const installBar = document.getElementById('install');
+const ua = navigator.userAgent;
+const isAndroid = /Android/i.test(ua);
+const isIOS = /iPhone|iPad|iPod/i.test(ua);
+const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// Navegadores internos (WhatsApp, Instagram, etc.) y de marca no permiten instalar
+const isRealChrome = /Chrome\//.test(ua) && !/; wv\)|SamsungBrowser|MiuiBrowser|HeyTapBrowser|EdgA|OPR|FBAN|FBAV|Instagram|WhatsApp|Line\//i.test(ua);
+const isRealSafari = /Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|FBAN|FBAV|Instagram|WhatsApp/i.test(ua);
+let installPrompt = null;
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  renderInstall();
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  store.set('installDismissed', '1');
+  renderInstall();
+});
+
+function appLink() {
+  const code = store.get('pendingJoin');
+  return `${location.origin}${location.pathname}${code ? `?join=${code}` : ''}`;
+}
+
+function renderInstall() {
+  if (isStandalone || store.get('installDismissed') || !(installPrompt || isAndroid || isIOS)) {
+    installBar.hidden = true;
+    return;
+  }
+  let text;
+  let action = '';
+  if (installPrompt) {
+    text = '📲 Instalá la app en tu celular';
+    action = `<button class="btn primary small" id="install-btn">Instalar</button>`;
+  } else if (isAndroid && !isRealChrome) {
+    text = '📲 Para instalar la app, abrila en Chrome';
+    const url = new URL(appLink());
+    action = `<a class="btn primary small" href="intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=com.android.chrome;end">Abrir en Chrome</a>`;
+  } else if (isAndroid) {
+    text = '📲 Para instalarla: tocá ⋮ arriba a la derecha → "Agregar a pantalla principal"';
+  } else if (!isRealSafari) {
+    text = '📲 Para instalarla, abrí este link en Safari';
+    action = `<button class="btn primary small" id="copy-link">Copiar link</button>`;
+  } else {
+    text = '📲 Para instalarla: tocá ⬆️ (compartir) → "Agregar a inicio"';
+  }
+  installBar.innerHTML = `<span class="grow">${text}</span>${action}<button class="del" id="install-close" aria-label="Cerrar">×</button>`;
+  installBar.hidden = false;
+
+  document.getElementById('install-close').onclick = () => {
+    store.set('installDismissed', '1');
+    renderInstall();
+  };
+  const installBtn = document.getElementById('install-btn');
+  if (installBtn) installBtn.onclick = async () => {
+    installPrompt.prompt();
+    await installPrompt.userChoice;
+    installPrompt = null;
+    renderInstall();
+  };
+  const copyBtn = document.getElementById('copy-link');
+  if (copyBtn) copyBtn.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(appLink());
+      toast('Link copiado. Pegalo en Safari.');
+    } catch {
+      sheet({ title: 'Abrila en Safari', message: 'Copiá este link y pegalo en Safari para instalar la app.', input: { value: appLink(), readonly: true }, confirmText: 'Listo', cancelText: 'Cerrar' });
+    }
+  };
+}
+renderInstall();
+
+async function afterAuth() {
+  unsubscribe();
+  destroyMap();
+  setShopMode(false);
+  state.tab = 'list';
+  renderTabs();
+  if (!state.session) {
+    state.group = null;
+    return renderAuth();
+  }
+  app.innerHTML = '<p class="loading">Cargando…</p>';
+
+  const { data: profile } = await sb.from('profiles').select('*').eq('id', uid()).single();
+  state.profile = profile;
+  const { data: admin } = await sb.rpc('is_promo_admin');
+  state.isAdmin = admin === true;
+  state.promos = null;
+
+  let target = store.get('lastGroup');
+  const code = store.get('pendingJoin');
+  if (code) {
+    store.set('pendingJoin', null);
+    const { data, error } = await sb.rpc('join_group', { p_code: code });
+    if (error) fail(error);
+    else { target = data; toast('¡Te uniste a la lista!'); }
+  }
+
+  await loadGroups();
+  if (target && state.groups.some((g) => g.id === target)) openGroup(target);
+  else renderGroups();
+}
+
+// ───────────── Login / registro ─────────────
+function renderAuth() {
+  const reg = state.authMode === 'register';
+  app.innerHTML = `
+    <div class="auth">
+      <div class="brand">
+        <img src="icon.svg" alt="" class="logo">
+        <h1>Lista del súper</h1>
+        <p class="muted">Compartí la lista de compras con tu familia.</p>
+      </div>
+      ${store.get('pendingJoin') ? `<div class="notice">Te invitaron a una lista. Entrá o creá una cuenta para unirte.</div>` : ''}
+      <form id="auth-form" class="card stack">
+        ${reg ? `<label>Tu nombre<input name="display_name" required maxlength="40" autocomplete="name" placeholder="Así te van a ver los demás"></label>` : ''}
+        <label>Email<input name="email" type="email" required autocomplete="email"></label>
+        <label>Contraseña<input name="password" type="password" required minlength="6" autocomplete="${reg ? 'new-password' : 'current-password'}"></label>
+        <button class="btn primary" type="submit">${reg ? 'Crear cuenta' : 'Entrar'}</button>
+        <button class="link" type="button" id="toggle-auth">${reg ? '¿Ya tenés cuenta? Entrá' : '¿No tenés cuenta? Registrate'}</button>
+      </form>
+    </div>`;
+
+  document.getElementById('toggle-auth').onclick = () => {
+    state.authMode = reg ? 'login' : 'register';
+    renderAuth();
+  };
+
+  const form = document.getElementById('auth-form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(form));
+    const btn = form.querySelector('[type=submit]');
+    btn.disabled = true;
+    if (reg) {
+      const { data, error } = await sb.auth.signUp({
+        email: f.email,
+        password: f.password,
+        options: { data: { display_name: f.display_name.trim() }, emailRedirectTo: location.origin + location.pathname },
+      });
+      if (error) fail(error);
+      else if (!data.session) {
+        form.outerHTML = `<div class="card center"><h2>📬 Revisá tu email</h2><p>Te mandamos un link para confirmar la cuenta. Después volvé y entrá.</p></div>`;
+        return;
+      }
+    } else {
+      const { error } = await sb.auth.signInWithPassword({ email: f.email, password: f.password });
+      if (error) fail(error);
+    }
+    btn.disabled = false;
+  };
+}
+
+// ───────────── Mis listas ─────────────
+async function loadGroups() {
+  const { data, error } = await sb
+    .from('groups')
+    .select('*, items(count)')
+    .eq('items.checked', false)
+    .order('created_at');
+  if (error) return fail(error);
+  state.groups = data;
+}
+
+function renderGroups() {
+  setShopMode(false);
+  unsubscribe();
+  state.group = null;
+  store.set('lastGroup', null);
+
+  app.innerHTML = `
+    <header class="top">
+      <div class="grow">
+        <h1>Mis listas</h1>
+        <p class="muted">Hola, ${esc(state.profile?.display_name)} 👋</p>
+      </div>
+    </header>
+
+    <section class="stack">
+      ${state.groups.length
+        ? state.groups.map((g) => {
+            const pending = g.items?.[0]?.count ?? 0;
+            return `
+              <button class="card group-card" data-id="${g.id}">
+                <span class="group-name">${esc(g.name)}</span>
+                <span class="badge ${pending ? '' : 'zero'}">${pending ? `${pending} pendiente${pending === 1 ? '' : 's'}` : 'al día'}</span>
+              </button>`;
+          }).join('')
+        : `<div class="empty">Todavía no estás en ninguna lista.<br>Creá una o unite con el código que te pasaron.</div>`}
+    </section>
+
+    <form id="create-form" class="card stack">
+      <h2>Nueva lista</h2>
+      <div class="row">
+        <input name="name" placeholder="Ej: Familia, Casa, Depto" required maxlength="60" autocomplete="off">
+        <button class="btn primary">Crear</button>
+      </div>
+    </form>
+
+    <form id="join-form" class="card stack">
+      <h2>Unirme con código</h2>
+      <div class="row">
+        <input name="code" placeholder="ABC123" required minlength="6" maxlength="6" autocomplete="off" autocapitalize="characters" class="code-input">
+        <button class="btn">Unirme</button>
+      </div>
+    </form>`;
+
+  app.querySelectorAll('.group-card').forEach((el) => (el.onclick = () => openGroup(el.dataset.id)));
+
+  const createForm = document.getElementById('create-form');
+  createForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const name = new FormData(createForm).get('name').trim();
+    if (!name) return;
+    const { data, error } = await sb.rpc('create_group', { p_name: name });
+    if (error) return fail(error);
+    await loadGroups();
+    openGroup(data.id);
+  };
+
+  const joinForm = document.getElementById('join-form');
+  joinForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const code = new FormData(joinForm).get('code');
+    const { data, error } = await sb.rpc('join_group', { p_code: code });
+    if (error) return fail(error);
+    toast('¡Te uniste a la lista!');
+    await loadGroups();
+    openGroup(data);
+  };
+}
+
+// ───────────── Una lista ─────────────
+async function openGroup(id) {
+  state.group = state.groups.find((g) => g.id === id);
+  if (!state.group) return renderGroups();
+  store.set('lastGroup', id);
+  state.filter = 'Todas';
+  state.items = [];
+  state.members = [];
+  state.history = [];
+  setShopMode(false);
+  renderGroup();
+  subscribe(id);
+  await Promise.all([loadItems(), loadMembers(), loadHistory()]);
+}
+
+async function loadHistory() {
+  const gid = state.group?.id;
+  if (!gid) return;
+  const { data, error } = await sb.from('item_history').select('*').eq('group_id', gid).order('times', { ascending: false });
+  if (error) return console.error(error);
+  if (state.group?.id !== gid) return;
+  state.history = data;
+}
+
+async function loadItems() {
+  const gid = state.group?.id;
+  if (!gid) return;
+  const { data, error } = await sb.from('items').select('*').eq('group_id', gid).order('created_at');
+  if (error) return fail(error);
+  if (state.group?.id !== gid) return;
+  state.items = data;
+  renderList();
+}
+
+async function loadMembers() {
+  const gid = state.group?.id;
+  if (!gid) return;
+  const { data, error } = await sb
+    .from('group_members')
+    .select('user_id, role, profiles(display_name)')
+    .eq('group_id', gid)
+    .order('joined_at');
+  if (error) return fail(error);
+  if (state.group?.id !== gid) return;
+  if (!data.some((m) => m.user_id === uid())) {
+    toast('Ya no formás parte de esta lista');
+    await loadGroups();
+    return renderGroups();
+  }
+  state.members = data.map((m) => ({ id: m.user_id, role: m.role, name: m.profiles?.display_name ?? '?' }));
+  renderMembers();
+  renderList();
+}
+
+function subscribe(gid) {
+  unsubscribe();
+  state.channel = sb
+    .channel(`group-${gid}`)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'items', filter: `group_id=eq.${gid}` }, debounce(loadItems, 150))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'group_members', filter: `group_id=eq.${gid}` }, debounce(loadMembers, 150))
+    .subscribe();
+}
+
+function unsubscribe() {
+  if (state.channel) {
+    sb.removeChannel(state.channel);
+    state.channel = null;
+  }
+}
+
+function renderGroup() {
+  const g = state.group;
+  const isOwner = g.created_by === uid();
+  const lastCat = store.get('lastCategory') || 'Almacén';
+
+  app.innerHTML = `
+    <header class="top">
+      <button class="btn ghost icon" id="back" aria-label="Volver">←</button>
+      <div class="grow">
+        <h1>${esc(g.name)}</h1>
+        <div id="members" class="members"></div>
+      </div>
+      <button class="btn small" id="invite">Invitar</button>
+    </header>
+
+    <div class="group-actions">
+      <button class="btn small" id="shop-mode">🛒 Modo súper</button>
+      <button class="btn small" id="share-wa">📤 Mandar por WhatsApp</button>
+    </div>
+
+    <form id="add-form" class="card add">
+      <div class="suggest-wrap">
+        <input name="name" placeholder="¿Qué hay que comprar?" required maxlength="100" autocomplete="off">
+        <div id="suggest" class="suggest" hidden></div>
+      </div>
+      <div class="row">
+        <input name="quantity" placeholder="Cantidad" maxlength="30" autocomplete="off" class="qty">
+        <select name="category" aria-label="Categoría">
+          ${CATEGORIES.map((c) => `<option value="${c.name}" ${c.name === lastCat ? 'selected' : ''}>${c.icon} ${c.name}</option>`).join('')}
+        </select>
+        <button class="btn primary">Agregar</button>
+      </div>
+    </form>
+
+    <div id="list"><p class="loading">Cargando…</p></div>
+
+    <footer class="group-foot">
+      <span class="muted">Código de invitación: <strong class="code">${esc(g.invite_code)}</strong></span>
+      <button class="link danger" id="leave">${isOwner ? 'Eliminar lista' : 'Salir de la lista'}</button>
+    </footer>`;
+
+  document.getElementById('back').onclick = async () => {
+    await loadGroups();
+    renderGroups();
+  };
+  document.getElementById('invite').onclick = invite;
+  document.getElementById('leave').onclick = leaveGroup;
+  document.getElementById('shop-mode').onclick = () => setShopMode(!state.shopMode);
+  document.getElementById('share-wa').onclick = shareWhatsApp;
+
+  const form = document.getElementById('add-form');
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    addItem(form);
+  };
+
+  // Sugerencias mientras se escribe, sacadas del historial de la lista
+  const nameInput = form.elements.name;
+  const suggest = document.getElementById('suggest');
+  nameInput.addEventListener('input', () => renderSuggestions(nameInput.value));
+  nameInput.addEventListener('focus', () => renderSuggestions(nameInput.value));
+  nameInput.addEventListener('blur', () => setTimeout(() => (suggest.hidden = true), 150));
+  suggest.onclick = (e) => {
+    const h = state.history.find((x) => x.name_key === e.target.closest('[data-key]')?.dataset.key);
+    if (!h) return;
+    suggest.hidden = true;
+    nameInput.value = '';
+    addFromHistory(h);
+  };
+
+  document.getElementById('list').onclick = (e) => {
+    if (e.target.closest('#clear-done')) return clearDone();
+    const filter = e.target.closest('[data-filter]')?.dataset.filter;
+    if (filter) {
+      state.filter = filter;
+      return renderList();
+    }
+    const action = e.target.closest('[data-action]')?.dataset.action;
+    const id = e.target.closest('.item')?.dataset.id;
+    if (action === 'toggle') toggleItem(id);
+    if (action === 'delete') deleteItem(id);
+    if (action === 'note') editNote(id);
+  };
+}
+
+// ───────────── Sugerencias ─────────────
+const isPending = (name) => visibleItems().some((i) => !i.checked && normalize(i.name) === normalize(name));
+
+// Lo del historial que coincide con lo escrito, primero lo que empieza igual y lo que más se compra
+function renderSuggestions(text) {
+  const el = document.getElementById('suggest');
+  if (!el) return;
+  const q = normalize(text.trim());
+  // Recién con 2 letras, para no llenar la pantalla
+  if (q.length < 2) return (el.hidden = true);
+  const matches = state.history
+    .filter((h) => !isPending(h.name) && normalize(h.name).includes(q))
+    .sort((a, b) => (normalize(b.name).startsWith(q) - normalize(a.name).startsWith(q)) || (b.times - a.times))
+    .slice(0, 5);
+  el.hidden = !matches.length;
+  el.innerHTML = matches.map((h) => {
+    const icon = CATEGORIES.find((c) => c.name === h.category)?.icon ?? '🛒';
+    return `<button type="button" data-key="${esc(h.name_key)}">${icon} ${esc(h.name)}${h.quantity ? ` <span class="muted">· ${esc(h.quantity)}</span>` : ''}</button>`;
+  }).join('');
+}
+
+function addFromHistory(h) {
+  insertItem({ name: h.name, quantity: h.quantity, category: h.category });
+}
+
+// ───────────── Modo súper ─────────────
+let wakeLock = null;
+
+async function keepScreenOn(on) {
+  try {
+    if (on && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+    else if (!on && wakeLock) {
+      await wakeLock.release();
+      wakeLock = null;
+    }
+  } catch {}
+}
+
+// El celular suelta el bloqueo de pantalla al cambiar de app: se pide de nuevo al volver
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.shopMode) keepScreenOn(true);
+});
+
+function setShopMode(on) {
+  state.shopMode = on;
+  app.classList.toggle('shop-mode', on);
+  keepScreenOn(on);
+  const btn = document.getElementById('shop-mode');
+  if (btn) {
+    btn.textContent = on ? '✓ Salir del modo súper' : '🛒 Modo súper';
+    btn.classList.toggle('primary', on);
+  }
+  if (on) toast('Modo súper: la pantalla no se va a apagar');
+}
+
+// ───────────── Compartir por WhatsApp ─────────────
+function shareWhatsApp() {
+  const pending = visibleItems().filter((i) => !i.checked);
+  if (!pending.length) return toast('No hay nada pendiente para mandar');
+  const lines = [`🛒 *${state.group.name}*`];
+  for (const c of CATEGORIES) {
+    const items = pending.filter((i) => categoryOf(i) === c.name);
+    if (!items.length) continue;
+    lines.push('', `${c.icon} *${c.name}*`);
+    for (const i of items) lines.push(`• ${i.name}${i.quantity ? ` (${i.quantity})` : ''}${i.note ? ` — ${i.note}` : ''}`);
+  }
+  window.open(`https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`, '_blank');
+}
+
+function renderMembers() {
+  const el = document.getElementById('members');
+  if (!el) return;
+  el.innerHTML = state.members
+    .map((m) => `<span class="chip" title="${m.role === 'owner' ? 'Creó la lista' : 'Miembro'}">${m.role === 'owner' ? '★ ' : ''}${esc(m.id === uid() ? 'Vos' : m.name)}</span>`)
+    .join('');
+}
+
+function renderList() {
+  const el = document.getElementById('list');
+  if (!el) return;
+  const items = visibleItems();
+  if (!items.length) {
+    el.innerHTML = `<div class="empty">La lista está vacía.<br>¡Agregá lo primero que falte en casa!</div>`;
+    return;
+  }
+
+  const pending = items.filter((i) => !i.checked);
+  const done = items
+    .filter((i) => i.checked)
+    .sort((a, b) => (b.checked_at || '').localeCompare(a.checked_at || ''));
+  const allSections = CATEGORIES
+    .map((c) => ({ ...c, items: pending.filter((i) => categoryOf(i) === c.name) }))
+    .filter((c) => c.items.length);
+  if (!allSections.some((c) => c.name === state.filter)) state.filter = 'Todas';
+  const showAll = state.filter === 'Todas';
+  const sections = showAll ? allSections : allSections.filter((c) => c.name === state.filter);
+  const chips = [{ name: 'Todas', icon: '', items: pending }, ...allSections];
+
+  el.innerHTML = `
+    ${allSections.length > 1 ? `
+      <div class="chips">
+        ${chips.map((c) => `
+          <button class="chip-btn ${c.name === state.filter ? 'active' : ''}" data-filter="${c.name}">
+            ${c.icon} ${c.name} <span>${c.items.length}</span>
+          </button>`).join('')}
+      </div>` : ''}
+    ${sections.map((c) => `
+      <section class="cat">
+        <h3>${c.icon} ${c.name} <span class="count">${c.items.length}</span></h3>
+        <ul>${c.items.map(itemRow).join('')}</ul>
+      </section>`).join('')}
+    ${pending.length ? '' : `<div class="empty">✅ ¡Está todo comprado!</div>`}
+    ${done.length && showAll ? `
+      <section class="cat bought">
+        <h3>Comprados <span class="count">${done.length}</span><button class="link" id="clear-done">Borrar comprados</button></h3>
+        <ul>${done.map(itemRow).join('')}</ul>
+      </section>` : ''}`;
+}
+
+function itemRow(i) {
+  const meta = i.checked ? `comprado por ${esc(nameOf(i.checked_by))}` : `agregado por ${esc(nameOf(i.added_by))}`;
+  return `
+    <li class="item ${i.checked ? 'checked' : ''}" data-id="${i.id}">
+      <button class="check" data-action="toggle" aria-label="${i.checked ? 'Desmarcar' : 'Marcar como comprado'}">${i.checked ? '✓' : ''}</button>
+      <div class="info" data-action="toggle">
+        <span class="name">${esc(i.name)}${i.quantity ? ` <span class="qty-tag">${esc(i.quantity)}</span>` : ''}</span>
+        ${i.note ? `<span class="note">📝 ${esc(i.note)}</span>` : ''}
+        <span class="meta">${meta}</span>
+      </div>
+      <button class="del note-btn" data-action="note" aria-label="${i.note ? 'Editar nota' : 'Agregar nota'}">📝</button>
+      <button class="del" data-action="delete" aria-label="Borrar">×</button>
+    </li>`;
+}
+
+// ───────────── Acciones sobre productos ─────────────
+async function addItem(form) {
+  const f = Object.fromEntries(new FormData(form));
+  const name = f.name.trim();
+  if (!name) return;
+  if (isPending(name)) return toast(`"${name}" ya está en la lista`);
+  store.set('lastCategory', f.category);
+  form.elements.name.value = '';
+  form.elements.quantity.value = '';
+  form.elements.name.focus();
+  document.getElementById('suggest').hidden = true;
+  insertItem({ name, quantity: f.quantity.trim() || null, category: f.category });
+}
+
+async function insertItem({ name, quantity, category }) {
+  if (isPending(name)) return toast(`"${name}" ya está en la lista`);
+  if (state.filter !== 'Todas' && state.filter !== category) state.filter = 'Todas';
+  const { data, error } = await sb
+    .from('items')
+    .insert({ group_id: state.group.id, name, quantity: quantity || null, category, added_by: uid() })
+    .select()
+    .single();
+  if (error) return fail(error);
+  if (!state.items.some((i) => i.id === data.id)) state.items.push(data);
+  renderList();
+  loadHistory(); // el historial se actualiza solo en la base; se trae de nuevo
+}
+
+async function editNote(id) {
+  const item = state.items.find((i) => i.id === id);
+  if (!item) return;
+  const note = await sheet({
+    title: `Nota · ${item.name}`,
+    input: { value: item.note || '', placeholder: 'Escribí una nota', maxlength: 120 },
+    confirmText: 'Guardar',
+    extra: item.note ? { label: 'Quitar nota', value: '' } : null,
+  });
+  if (note === null) return;
+  item.note = note.trim().slice(0, 120) || null;
+  renderList();
+  const { error } = await sb.from('items').update({ note: item.note }).eq('id', id);
+  if (error) { fail(error); loadItems(); }
+}
+
+async function toggleItem(id) {
+  const item = state.items.find((i) => i.id === id);
+  if (!item) return;
+  const checked = !item.checked;
+  Object.assign(item, { checked, checked_by: checked ? uid() : null, checked_at: checked ? new Date().toISOString() : null });
+  renderList();
+  const { error } = await sb.from('items').update({ checked }).eq('id', id);
+  if (error) { fail(error); loadItems(); }
+}
+
+// Se oculta enseguida y se borra a los 5 segundos, salvo que toquen "Deshacer"
+function deleteWithUndo(ids, message) {
+  if (!ids.length) return;
+  ids.forEach((id) => pendingDeletes.add(id));
+  renderList();
+  const timer = setTimeout(async () => {
+    const { error } = await sb.from('items').delete().in('id', ids);
+    if (error) fail(error);
+    state.items = state.items.filter((i) => !ids.includes(i.id));
+    ids.forEach((id) => pendingDeletes.delete(id));
+    renderList();
+  }, 5000);
+  toast(message, {
+    label: 'Deshacer',
+    onClick: () => {
+      clearTimeout(timer);
+      ids.forEach((id) => pendingDeletes.delete(id));
+      renderList();
+    },
+  });
+}
+
+function deleteItem(id) {
+  const item = state.items.find((i) => i.id === id);
+  if (item) deleteWithUndo([id], `Borraste "${item.name}"`);
+}
+
+function clearDone() {
+  const ids = visibleItems().filter((i) => i.checked).map((i) => i.id);
+  deleteWithUndo(ids, `Borraste ${ids.length} comprado${ids.length === 1 ? '' : 's'}`);
+}
+
+// ───────────── Invitar / salir ─────────────
+async function invite() {
+  const g = state.group;
+  const url = `${location.origin}${location.pathname}?join=${g.invite_code}`;
+  const text = `Sumate a la lista "${g.name}" en Lista del súper. Código: ${g.invite_code}`;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Lista del súper', text, url }); } catch {}
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(`${text}\n${url}`);
+    toast('Link de invitación copiado');
+  } catch {
+    sheet({ title: 'Link de invitación', message: 'Copialo y mandáselo a quien quieras sumar.', input: { value: url, readonly: true }, confirmText: 'Listo', cancelText: 'Cerrar' });
+  }
+}
+
+async function leaveGroup() {
+  const g = state.group;
+  const isOwner = g.created_by === uid();
+  const ok = await sheet(isOwner
+    ? { title: `¿Eliminar "${g.name}"?`, message: 'Se borra la lista para todos los miembros. No se puede deshacer.', confirmText: 'Eliminar', danger: true }
+    : { title: `¿Salir de "${g.name}"?`, message: 'Para volver a entrar vas a necesitar el código de invitación.', confirmText: 'Salir', danger: true });
+  if (!ok) return;
+  unsubscribe();
+  const { error } = isOwner
+    ? await sb.from('groups').delete().eq('id', g.id)
+    : await sb.from('group_members').delete().eq('group_id', g.id).eq('user_id', uid());
+  if (error) return fail(error);
+  await loadGroups();
+  renderGroups();
+}
+
+// ───────────── Pestañas de abajo ─────────────
+const tabs = document.getElementById('tabs');
+
+function renderTabs() {
+  tabs.hidden = !state.session;
+  tabs.innerHTML = `
+    <button class="${state.tab === 'list' ? 'active' : ''}" data-tab="list" aria-label="Lista de compras"><span>🛒</span></button>
+    <button class="${state.tab === 'map' ? 'active' : ''}" data-tab="map" aria-label="Mapa de comercios"><span>🗺️</span></button>
+    <button class="${state.tab === 'promos' ? 'active' : ''}" data-tab="promos" aria-label="Promos y descuentos"><span>🏷️</span></button>
+    <button class="${state.tab === 'settings' ? 'active' : ''}" data-tab="settings" aria-label="Ajustes"><span>⚙️</span></button>`;
+}
+
+// ───────────── Ajustes ─────────────
+function renderSettings() {
+  app.innerHTML = `
+    <header class="top"><h1>Ajustes</h1></header>
+
+    <section class="card settings">
+      <div class="setting-row">
+        <span class="setting-label">Apariencia</span>
+        <div class="segmented compact" id="theme-picker">
+          ${THEMES.map((t) => `
+            <button class="${t.key === currentTheme() ? 'active' : ''}" data-theme-opt="${t.key}" aria-label="${t.label}" title="${t.label}">${t.icon}</button>`).join('')}
+        </div>
+      </div>
+    </section>
+
+    <section class="card settings">
+      <div class="setting-row">
+        <div class="info">
+          <span class="name">${esc(state.profile?.display_name)}</span>
+          <span class="meta">${esc(state.session?.user?.email)}</span>
+        </div>
+        <button class="btn small" id="logout">Cerrar sesión</button>
+      </div>
+    </section>
+
+    <p class="muted center">Versión ${APP_VERSION}</p>`;
+
+  document.getElementById('theme-picker').onclick = (e) => {
+    const t = e.target.closest('[data-theme-opt]')?.dataset.themeOpt;
+    if (t) setTheme(t);
+  };
+  document.getElementById('logout').onclick = () => {
+    store.set('lastGroup', null);
+    sb.auth.signOut();
+  };
+}
+
+function goToTab(tab) {
+  if (tab !== 'list') setShopMode(false);
+  state.tab = tab;
+  renderTabs();
+  window.scrollTo(0, 0);
+  if (tab === 'map') return renderMap();
+  destroyMap();
+  if (tab === 'promos') return renderPromos();
+  if (tab === 'settings') return renderSettings();
+  if (state.group) openGroup(state.group.id);
+  else renderGroups();
+}
+
+tabs.onclick = (e) => {
+  const tab = e.target.closest('[data-tab]')?.dataset.tab;
+  if (tab && tab !== state.tab) goToTab(tab);
+};
+
+// ───────────── Mapa de comercios cercanos ─────────────
+// Changuito del logo de la app para los supermercados (toma el color del texto)
+const CART_SVG = `<svg viewBox="100 130 330 290" width="26" height="26" aria-hidden="true">
+  <path d="M120 150h46l38 176h170l34-122H182" fill="none" stroke="currentColor" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="226" cy="376" r="28" fill="currentColor"/><circle cx="352" cy="376" r="28" fill="currentColor"/></svg>`;
+
+const PLACE_TYPES = {
+  supermarket: { label: 'Supermercado', plural: 'Súper', icon: '🛒', pin: CART_SVG, color: '#16a34a' },
+  greengrocer: { label: 'Verdulería', plural: 'Verdulerías', icon: '🥬', color: '#84cc16' },
+  convenience: { label: 'Almacén', plural: 'Almacenes', icon: '🥫', color: '#f59e0b' },
+  butcher: { label: 'Carnicería', plural: 'Carnicerías', icon: '🥩', color: '#dc2626' },
+  bakery: { label: 'Panadería', plural: 'Panaderías', icon: '🥖', color: '#b45309' },
+};
+const pinHtml = (type, hasPromo) => {
+  const t = PLACE_TYPES[type];
+  const badge = hasPromo ? '<span class="balloon-badge">%</span>' : '';
+  return `<div class="balloon" style="--c:${t.color}"><div class="balloon-head">${t.pin || t.icon}${badge}</div><div class="balloon-tip"></div></div>`;
+};
+const RADIUS = 1500; // metros
+// Los comercios salen de la capa "poi" de los mismos tiles del mapa (no hace falta otro servidor)
+const SHOP_FILTER = ['in', ['get', 'subclass'], ['literal', Object.keys(PLACE_TYPES)]];
+// Mapa vectorial limpio (OpenFreeMap "positron"): solo calles, nombres y agua, sin negocios ni números de casa
+const MAP_STYLE = 'https://tiles.openfreemap.org/styles/positron';
+const MAPLIBRE = 'https://cdnjs.cloudflare.com/ajax/libs/maplibre-gl/4.7.1/maplibre-gl.min';
+const mapState = { map: null, source: null, markers: {}, overlays: [], pos: null, places: null, fitted: false, filter: 'all' };
+
+function loadMapLib() {
+  if (window.maplibregl) return Promise.resolve();
+  if (!document.getElementById('maplibre-css')) {
+    const css = document.createElement('link');
+    css.id = 'maplibre-css';
+    css.rel = 'stylesheet';
+    css.href = `${MAPLIBRE}.css`;
+    document.head.append(css);
+  }
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = `${MAPLIBRE}.js`;
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.append(s);
+  });
+}
+
+function clearMarkers() {
+  for (const m of [...Object.values(mapState.markers), ...mapState.overlays]) m.remove();
+  mapState.markers = {};
+  mapState.overlays = [];
+}
+
+function destroyMap() {
+  if (mapState.map) {
+    clearMarkers();
+    mapState.map.remove();
+    mapState.map = null;
+  }
+}
+
+function setMapStatus(text) {
+  const el = document.getElementById('map-status');
+  if (el) el.textContent = text;
+}
+
+const fmtDist = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`);
+
+function distance(lat1, lon1, lat2, lon2) {
+  const rad = (d) => (d * Math.PI) / 180;
+  const a = Math.sin(rad(lat2 - lat1) / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lon2 - lon1) / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+async function renderMap() {
+  app.innerHTML = `
+    <header class="top">
+      <div class="grow">
+        <h1>Comercios cerca</h1>
+        <p class="muted" id="map-status">Cargando mapa…</p>
+      </div>
+      <button class="btn small" id="relocate">📍 Actualizar</button>
+    </header>
+    <div class="chips" id="place-filters"></div>
+    <div id="map" class="map"></div>
+    <ul id="places" class="places"></ul>`;
+
+  document.getElementById('relocate').onclick = () => locate(true);
+  document.getElementById('place-filters').onclick = (e) => {
+    const f = e.target.closest('[data-pf]')?.dataset.pf;
+    if (f) {
+      mapState.filter = f;
+      drawPlaces();
+    }
+  };
+  document.getElementById('places').onclick = (e) => {
+    const id = e.target.closest('[data-place]')?.dataset.place;
+    if (!id || e.target.closest('a')) return;
+    const marker = mapState.markers[id];
+    // "Ver" (o tocar la fila) lleva al comercio en el mapa de la app; desde su tarjetita se puede abrir Google Maps
+    if (marker) {
+      document.getElementById('map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      mapState.map.flyTo({ center: marker.getLngLat(), zoom: 17 });
+      if (!marker.getPopup().isOpen()) marker.togglePopup();
+    }
+  };
+
+  // Las promos se cargan en paralelo; cuando llegan se redibujan los pines con el "%"
+  loadPromos().then(() => {
+    if (state.tab === 'map' && mapState.map && mapState.places) drawPlaces();
+  });
+
+  try {
+    await loadMapLib();
+  } catch {
+    return setMapStatus('No se pudo cargar el mapa. Revisá tu conexión.');
+  }
+  if (state.tab !== 'map') return;
+
+  destroyMap();
+  const start = mapState.pos || [-34.6037, -58.3816];
+  try {
+    // minZoom 13: alejándose más, todos los pines quedarían amontonados en un punto
+    mapState.map = new maplibregl.Map({
+      container: 'map',
+      style: MAP_STYLE,
+      center: [start[1], start[0]],
+      zoom: mapState.pos ? 15 : 13,
+      minZoom: 13,
+      maxZoom: 18,
+      attributionControl: { compact: true },
+    });
+  } catch {
+    setMapStatus('Tu celular no puede mostrar este mapa.');
+    return showMapsFallback();
+  }
+  mapState.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+  mapState.map.on('load', () => {
+    // Capa invisible sobre los comercios: hace falta para poder leerlos de los tiles
+    mapState.source = Object.entries(mapState.map.getStyle().sources).find(([, s]) => (s.url || '').includes('/planet'))?.[0];
+    if (!mapState.source) return;
+    mapState.map.addLayer({
+      id: 'shops-data',
+      type: 'circle',
+      source: mapState.source,
+      'source-layer': 'poi',
+      filter: SHOP_FILTER,
+      paint: { 'circle-radius': 1, 'circle-opacity': 0 },
+    });
+  });
+  // Cada vez que terminan de cargar tiles nuevos se suman los comercios que traen
+  mapState.map.on('idle', scanShops);
+  locate(false);
+}
+
+function locate(force) {
+  if (!force && mapState.places) return drawPlaces();
+  if (!navigator.geolocation) return setMapStatus('Tu navegador no permite usar la ubicación.');
+  setMapStatus('Buscando tu ubicación…');
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      mapState.pos = [pos.coords.latitude, pos.coords.longitude];
+      mapState.places = null;
+      mapState.fitted = false;
+      // Zoom 14: entra todo el radio de 1,5 km y cargan los tiles que traen los comercios
+      mapState.map?.jumpTo({ center: [mapState.pos[1], mapState.pos[0]], zoom: 14 });
+      drawMe();
+      setMapStatus('Buscando comercios cerca…');
+      scanShops();
+    },
+    (err) => setMapStatus(err.code === 1
+      ? 'Necesito permiso de ubicación. Activalo en la configuración del navegador y tocá Actualizar.'
+      : 'No pude obtener tu ubicación. Tocá Actualizar para reintentar.'),
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
+  );
+}
+
+// Lee los comercios de los tiles ya cargados y suma los nuevos que estén dentro del radio
+function scanShops() {
+  const map = mapState.map;
+  if (!map || !mapState.pos || !mapState.source || !map.getLayer('shops-data')) return;
+  const [lat, lon] = mapState.pos;
+  const found = new Map((mapState.places || []).map((p) => [p.id, p]));
+  for (const f of map.querySourceFeatures(mapState.source, { sourceLayer: 'poi', filter: SHOP_FILTER })) {
+    if (f.geometry.type !== 'Point') continue;
+    const [plon, plat] = f.geometry.coordinates;
+    const type = f.properties.subclass;
+    const name = f.properties['name:es'] || f.properties.name || PLACE_TYPES[type].label;
+    // Un mismo comercio puede venir repetido en tiles vecinos
+    const id = `${type}|${name}|${plat.toFixed(4)}|${plon.toFixed(4)}`;
+    if (found.has(id)) continue;
+    const dist = distance(lat, lon, plat, plon);
+    if (dist <= RADIUS) found.set(id, { id, type, name, lat: plat, lon: plon, dist });
+  }
+
+  const firstTime = !mapState.places;
+  const changed = firstTime || found.size !== mapState.places.length;
+  mapState.places = [...found.values()].sort((a, b) => a.dist - b.dist);
+  if (!changed) return;
+  drawPlaces();
+
+  // La primera vez que aparecen comercios, encuadrar para que entren todos
+  if (!mapState.fitted && mapState.places.length) {
+    mapState.fitted = true;
+    const bounds = new maplibregl.LngLatBounds();
+    bounds.extend([lon, lat]);
+    for (const p of mapState.places) bounds.extend([p.lon, p.lat]);
+    map.fitBounds(bounds, { padding: { top: 90, bottom: 20, left: 40, right: 40 }, maxZoom: 16, duration: 0 });
+  }
+}
+
+// Plan B: abrir la búsqueda en Google Maps alrededor de la ubicación
+function showMapsFallback() {
+  const el = document.getElementById('places');
+  if (!el || !mapState.pos) return;
+  const [lat, lon] = mapState.pos;
+  const searches = [['🛒', 'supermercados'], ['🥬', 'verdulerías'], ['🥫', 'almacenes']];
+  el.innerHTML = searches.map(([icon, q]) => `
+    <li>
+      <span class="place-icon">${icon}</span>
+      <div class="info"><span class="name">Buscar ${q} en Google Maps</span></div>
+      <a class="btn small" href="https://www.google.com/maps/search/${encodeURIComponent(q)}/@${lat},${lon},15z" target="_blank" rel="noopener">Abrir</a>
+    </li>`).join('');
+}
+
+const mapsInfoUrl = (p) => `https://www.google.com/maps/search/${encodeURIComponent(p.name)}/@${p.lat},${p.lon},18z`;
+const mapsRouteUrl = (p) => `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}`;
+
+function placePopup(p) {
+  const promos = todayPromosFor(p.name);
+  const promoBox = promos.length ? `
+    <div class="popup-promos">
+      <span class="popup-promos-title">💳 Promos de hoy</span>
+      ${promos.slice(0, 3).map((x) => `<span><strong>${x.percent}%</strong> ${esc(x.payment)}${x.cap ? ` · tope ${esc(x.cap)}` : ''}</span>`).join('')}
+      ${promos.length > 3 ? `<span>y ${promos.length - 3} más</span>` : ''}
+      <button class="link" data-goto-promos>Ver todas las promos →</button>
+    </div>` : '';
+  return `
+    <div class="popup">
+      <strong>${esc(p.name)}</strong>
+      <span class="meta">${PLACE_TYPES[p.type].label} · ${fmtDist(p.dist)}</span>
+      ${promoBox}
+      <a class="btn primary small" href="${mapsInfoUrl(p)}" target="_blank" rel="noopener">Ver en Google Maps</a>
+      <a class="btn small" href="${mapsRouteUrl(p)}" target="_blank" rel="noopener">Cómo llegar</a>
+    </div>`;
+}
+
+// Punto azul de "estás acá"
+function drawMe() {
+  if (!mapState.map || !mapState.pos) return;
+  for (const m of mapState.overlays) m.remove();
+  const me = document.createElement('div');
+  me.className = 'me-dot';
+  mapState.overlays = [new maplibregl.Marker({ element: me }).setLngLat([mapState.pos[1], mapState.pos[0]]).addTo(mapState.map)];
+}
+
+function drawPlaces() {
+  if (!mapState.map || !mapState.places) return;
+  const all = mapState.places;
+  const shown = all.filter((p) => mapState.filter === 'all' || p.type === mapState.filter);
+
+  const types = Object.entries(PLACE_TYPES).filter(([key]) => all.some((p) => p.type === key));
+  document.getElementById('place-filters').innerHTML = [
+    `<button class="chip-btn ${mapState.filter === 'all' ? 'active' : ''}" data-pf="all">Todos <span>${all.length}</span></button>`,
+    ...types.map(([key, t]) => `
+      <button class="chip-btn ${mapState.filter === key ? 'active' : ''}" data-pf="${key}">
+        ${t.icon} ${t.plural} <span>${all.filter((p) => p.type === key).length}</span>
+      </button>`),
+  ].join('');
+
+  clearMarkers();
+  drawMe();
+  // Se agregan del más lejano al más cercano, así los cercanos quedan arriba.
+  // Los pines son elementos HTML: tienen siempre el mismo tamaño en pantalla, sin importar el zoom.
+  [...shown].reverse().forEach((p) => {
+    const el = document.createElement('div');
+    el.className = 'pin';
+    el.innerHTML = pinHtml(p.type, todayPromosFor(p.name).length > 0);
+    mapState.markers[p.id] = new maplibregl.Marker({ element: el, anchor: 'bottom' })
+      .setLngLat([p.lon, p.lat])
+      .setPopup(new maplibregl.Popup({ offset: 54, closeButton: true, maxWidth: '260px' }).setHTML(placePopup(p)))
+      .addTo(mapState.map);
+  });
+
+  setMapStatus(shown.length
+    ? `${shown.length} a menos de ${fmtDist(RADIUS)} · tocá uno para ver cómo llegar`
+    : `No encontré comercios de este tipo a menos de ${fmtDist(RADIUS)}`);
+  if (!shown.length) return showMapsFallback();
+
+  document.getElementById('places').innerHTML = shown.slice(0, 20).map((p) => `
+    <li data-place="${p.id}">
+      <span class="place-icon" style="--c:${PLACE_TYPES[p.type].color}">${PLACE_TYPES[p.type].pin || PLACE_TYPES[p.type].icon}</span>
+      <div class="info">
+        <span class="name">${esc(p.name)}</span>
+        <span class="meta">${PLACE_TYPES[p.type].label} · ${fmtDist(p.dist)}</span>
+      </div>
+      <button class="btn small" type="button">Ver</button>
+    </li>`).join('');
+}
+
+// ───────────── Promos de descuento ─────────────
+// Cadenas reconocidas: la clave se guarda en la base y los alias se buscan en el nombre del comercio del mapa
+const CHAINS = {
+  coto: { name: 'Coto', aliases: ['coto'] },
+  carrefour: { name: 'Carrefour', aliases: ['carrefour'] },
+  dia: { name: 'Día', aliases: ['dia'] },
+  changomas: { name: 'ChangoMás', aliases: ['changomas', 'chango mas'] },
+  masonline: { name: 'MasOnline', aliases: ['masonline', 'mas online'] },
+  jumbo: { name: 'Jumbo', aliases: ['jumbo'] },
+  disco: { name: 'Disco', aliases: ['disco'] },
+  vea: { name: 'Vea', aliases: ['vea'] },
+  'la-anonima': { name: 'La Anónima', aliases: ['la anonima'] },
+  'cooperativa-obrera': { name: 'Cooperativa Obrera', aliases: ['cooperativa obrera'] },
+  'la-reina': { name: 'La Reina', aliases: ['la reina'] },
+  'el-nene': { name: 'El Nene', aliases: ['el nene'] },
+  kilbel: { name: 'Kilbel', aliases: ['kilbel'] },
+  giro: { name: 'Giro', aliases: ['giro'] },
+  blowmax: { name: 'Blowmax', aliases: ['blowmax'] },
+  cordial: { name: 'Cordial', aliases: ['cordial'] },
+  almacor: { name: 'Almacor', aliases: ['almacor'] },
+  isis: { name: 'ISIS', aliases: ['isis'] },
+  delca: { name: 'Delca', aliases: ['delca'] },
+  josimar: { name: 'Josimar', aliases: ['josimar'] },
+  todo: { name: 'TODO Supermercados', aliases: ['todo supermercado'] },
+  'mayorista-nini': { name: 'Mayorista Nini', aliases: ['nini'] },
+};
+const DAY_NAMES = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+const DAY_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
+const normalize = (s) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const chainName = (key) => CHAINS[key]?.name ?? key;
+
+// "Supermercado DIA" → dia; palabra completa, para que "Mediana" no cuente como Día
+function chainOf(placeName) {
+  const n = normalize(placeName);
+  for (const [key, c] of Object.entries(CHAINS)) {
+    if (c.aliases.some((a) => new RegExp(`(^|[^a-z0-9])${a}([^a-z0-9]|$)`).test(n))) return key;
+  }
+  return null;
+}
+
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+const isActive = (p) => !p.valid_until || p.valid_until >= todayISO();
+const promosOn = (chain, day) => (state.promos || [])
+  .filter((p) => p.chain === chain && isActive(p) && p.days.includes(day))
+  .sort((a, b) => b.percent - a.percent);
+
+function todayPromosFor(placeName) {
+  const chain = chainOf(placeName);
+  return chain ? promosOn(chain, new Date().getDay()) : [];
+}
+
+const safeUrl = (u) => (/^https?:\/\//i.test(u || '') ? u : null);
+const fmtDate = (iso) => iso.split('-').reverse().slice(0, 2).join('/');
+const daysText = (days) => {
+  const sorted = [1, 2, 3, 4, 5, 6, 0].filter((d) => days.includes(d));
+  return sorted.length === 7 ? 'Todos los días' : sorted.map((d) => DAY_SHORT[d]).join(', ');
+};
+
+async function loadPromos() {
+  const { data, error } = await sb.from('promos').select('*');
+  if (error) {
+    console.error(error);
+    state.promos = state.promos || [];
+    return;
+  }
+  state.promos = data;
+}
+
+// Desde el globito del mapa: "Ver todas las promos"
+document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-goto-promos]')) goToTab('promos');
+});
+
+async function renderPromos() {
+  app.innerHTML = `
+    <header class="top">
+      <div class="grow">
+        <h1>Promos</h1>
+        <p class="muted">Descuentos en súper según el día</p>
+      </div>
+      ${state.isAdmin ? '<button class="btn primary small" id="promo-new">+ Nueva</button>' : ''}
+    </header>
+    <div class="chips" id="promo-days"></div>
+    <div id="promo-editor"></div>
+    <div id="promo-reports"></div>
+    <div id="promo-list" class="stack"><p class="loading">Cargando…</p></div>
+    <p class="muted center">Las promos cambian seguido: confirmalas en la app de tu banco o billetera antes de pagar.</p>`;
+
+  document.getElementById('promo-new')?.addEventListener('click', () => openPromoEditor(null));
+  document.getElementById('promo-days').onclick = (e) => {
+    const d = e.target.closest('[data-day]')?.dataset.day;
+    if (d == null) return;
+    state.promoDay = Number(d);
+    renderPromoList();
+  };
+  document.getElementById('promo-list').onclick = async (e) => {
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    const promo = state.promos?.find((p) => p.id === e.target.closest('[data-promo]')?.dataset.promo);
+    if (!act || !promo) return;
+    if (act === 'report') reportPromo(promo);
+    if (act === 'edit') openPromoEditor(promo);
+    if (act === 'delete') deletePromo(promo);
+  };
+
+  await loadPromos();
+  if (state.tab !== 'promos') return;
+  renderPromoList();
+  if (state.isAdmin) loadReports();
+}
+
+function renderPromoList() {
+  const today = new Date().getDay();
+  const day = state.promoDay;
+  document.getElementById('promo-days').innerHTML = [0, 1, 2, 3, 4, 5, 6].map((i) => {
+    const d = (today + i) % 7;
+    return `<button class="chip-btn ${d === day ? 'active' : ''}" data-day="${d}">${i === 0 ? 'Hoy' : DAY_NAMES[d]}</button>`;
+  }).join('');
+
+  const el = document.getElementById('promo-list');
+  if (!el) return;
+  // Las cadenas que están cerca (según el último mapa abierto) van primero
+  const nearby = new Set((mapState.places || []).map((p) => chainOf(p.name)).filter(Boolean));
+  const chains = [...new Set((state.promos || []).map((p) => p.chain))]
+    .map((key) => ({ key, promos: promosOn(key, day) }))
+    .filter((c) => c.promos.length)
+    .sort((a, b) => (nearby.has(b.key) - nearby.has(a.key)) || (b.promos[0].percent - a.promos[0].percent));
+
+  if (!chains.length) {
+    el.innerHTML = `<div class="empty">No hay promos cargadas para el ${DAY_NAMES[day].toLowerCase()}.</div>`;
+    return;
+  }
+  el.innerHTML = chains.map((c) => `
+    <section class="card promo-chain">
+      <h2>${esc(chainName(c.key))} ${nearby.has(c.key) ? '<span class="chip">📍 cerca tuyo</span>' : ''}</h2>
+      ${c.promos.map(promoRow).join('')}
+    </section>`).join('');
+}
+
+function promoRow(p) {
+  const meta = [
+    p.cap && `Tope: ${esc(p.cap)}`,
+    p.min_purchase && `Mínimo: ${esc(p.min_purchase)}`,
+    daysText(p.days),
+    p.valid_until && `Hasta el ${fmtDate(p.valid_until)}`,
+  ].filter(Boolean).join(' · ');
+  const source = safeUrl(p.source_url);
+  return `
+    <div class="promo" data-promo="${p.id}">
+      <span class="promo-pct">${p.percent}%</span>
+      <div class="info">
+        <span class="name">${esc(p.payment)}</span>
+        <span class="meta">${meta}</span>
+        ${p.conditions ? `<span class="meta">${esc(p.conditions)}</span>` : ''}
+        <div class="promo-actions">
+          ${source ? `<a class="link" href="${esc(source)}" target="_blank" rel="noopener">Fuente</a>` : ''}
+          <button class="link" data-act="report">⚠️ Avisar error</button>
+          ${state.isAdmin ? '<button class="link" data-act="edit">Editar</button><button class="link danger" data-act="delete">Borrar</button>' : ''}
+        </div>
+      </div>
+    </div>`;
+}
+
+async function reportPromo(p) {
+  const msg = await sheet({
+    title: `Avisar error · ${chainName(p.chain)} ${p.percent}%`,
+    input: { placeholder: '¿Qué cambió?', maxlength: 300 },
+    confirmText: 'Enviar aviso',
+  });
+  if (!msg?.trim()) return;
+  const { error } = await sb.from('promo_reports').insert({ promo_id: p.id, message: msg.trim().slice(0, 300) });
+  if (error) return fail(error);
+  toast('¡Gracias! Se lo avisamos al administrador');
+}
+
+async function deletePromo(p) {
+  const ok = await sheet({
+    title: `¿Borrar la promo de ${chainName(p.chain)}?`,
+    message: `${p.percent}% · ${p.payment}`,
+    confirmText: 'Borrar',
+    danger: true,
+  });
+  if (!ok) return;
+  const { error } = await sb.from('promos').delete().eq('id', p.id);
+  if (error) return fail(error);
+  state.promos = state.promos.filter((x) => x.id !== p.id);
+  renderPromoList();
+  toast('Promo borrada');
+}
+
+// Formulario del administrador para crear o editar (reportId: aviso que se resuelve al guardar)
+function openPromoEditor(p, reportId) {
+  const el = document.getElementById('promo-editor');
+  if (!el) return;
+  const isNew = !p;
+  const v = p || { days: [state.promoDay], percent: 20 };
+  el.innerHTML = `
+    <form id="promo-form" class="card stack">
+      <h2>${isNew ? 'Nueva promo' : `Editar promo de ${esc(chainName(v.chain))}`}</h2>
+      <label>Cadena
+        <select name="chain">${Object.entries(CHAINS).map(([k, c]) => `<option value="${k}" ${k === v.chain ? 'selected' : ''}>${c.name}</option>`).join('')}</select>
+      </label>
+      <div class="days-pick">
+        ${[1, 2, 3, 4, 5, 6, 0].map((d) => `<label class="day-check"><input type="checkbox" name="days" value="${d}" ${v.days.includes(d) ? 'checked' : ''}>${DAY_SHORT[d]}</label>`).join('')}
+      </div>
+      <label>Descuento (%)<input name="percent" type="number" min="1" max="100" required value="${v.percent ?? ''}"></label>
+      <label>Cómo se paga<input name="payment" required maxlength="80" placeholder="Ej: Mercado Pago (QR)" value="${esc(v.payment)}"></label>
+      <label>Tope<input name="cap" maxlength="60" placeholder="Ej: $20.000 por mes" value="${esc(v.cap)}"></label>
+      <label>Compra mínima<input name="min_purchase" maxlength="40" placeholder="Ej: $35.000" value="${esc(v.min_purchase)}"></label>
+      <label>Condiciones<input name="conditions" maxlength="300" placeholder="Ej: Solo en sucursal" value="${esc(v.conditions)}"></label>
+      <label>Link de la fuente<input name="source_url" type="url" maxlength="500" placeholder="https://..." value="${esc(v.source_url)}"></label>
+      <label>Válida hasta<input name="valid_until" type="date" value="${v.valid_until ?? ''}"></label>
+      <div class="row">
+        <button class="btn primary">Guardar</button>
+        <button type="button" class="btn" id="promo-cancel">Cancelar</button>
+      </div>
+    </form>`;
+  el.scrollIntoView({ behavior: 'smooth' });
+  document.getElementById('promo-cancel').onclick = () => (el.innerHTML = '');
+
+  const form = document.getElementById('promo-form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    const days = fd.getAll('days').map(Number);
+    if (!days.length) return toast('Elegí al menos un día');
+    const text = (k) => String(fd.get(k) || '').trim() || null;
+    const row = {
+      chain: fd.get('chain'),
+      days,
+      percent: Number(fd.get('percent')),
+      payment: text('payment'),
+      cap: text('cap'),
+      min_purchase: text('min_purchase'),
+      conditions: text('conditions'),
+      source_url: text('source_url'),
+      valid_until: text('valid_until'),
+      updated_by: uid(),
+      updated_at: new Date().toISOString(),
+    };
+    const { error } = isNew
+      ? await sb.from('promos').insert(row)
+      : await sb.from('promos').update(row).eq('id', p.id);
+    if (error) return fail(error);
+    if (reportId) await sb.from('promo_reports').delete().eq('id', reportId);
+    el.innerHTML = '';
+    toast('Promo guardada');
+    await loadPromos();
+    renderPromoList();
+    loadReports();
+  };
+}
+
+// Avisos de error: solo los ve el administrador
+async function loadReports() {
+  const el = document.getElementById('promo-reports');
+  if (!el || !state.isAdmin) return;
+  const { data, error } = await sb
+    .from('promo_reports')
+    .select('id, message, created_at, promo_id')
+    .order('created_at', { ascending: false });
+  if (error) return console.error(error);
+  if (!data.length) {
+    el.innerHTML = '';
+    return;
+  }
+  el.innerHTML = `
+    <section class="card stack reports">
+      <h2>⚠️ Avisos de error <span class="count">${data.length}</span></h2>
+      ${data.map((r) => {
+        const p = state.promos?.find((x) => x.id === r.promo_id);
+        return `
+          <div class="report" data-report="${r.id}" data-promo="${r.promo_id}">
+            <span class="name">${p ? `${esc(chainName(p.chain))} · ${p.percent}% ${esc(p.payment)}` : 'Promo borrada'}</span>
+            <span class="meta">“${esc(r.message)}” · ${fmtDate(r.created_at.slice(0, 10))}</span>
+            <div class="promo-actions">
+              ${p ? '<button class="link" data-ract="edit">Corregir promo</button>' : ''}
+              <button class="link danger" data-ract="dismiss">Descartar</button>
+            </div>
+          </div>`;
+      }).join('')}
+    </section>`;
+  el.onclick = async (e) => {
+    const act = e.target.closest('[data-ract]')?.dataset.ract;
+    const box = e.target.closest('[data-report]');
+    if (!act || !box) return;
+    if (act === 'edit') {
+      const p = state.promos.find((x) => x.id === box.dataset.promo);
+      if (p) openPromoEditor(p, box.dataset.report);
+    }
+    if (act === 'dismiss') {
+      const { error } = await sb.from('promo_reports').delete().eq('id', box.dataset.report);
+      if (error) return fail(error);
+      loadReports();
+    }
+  };
+}
