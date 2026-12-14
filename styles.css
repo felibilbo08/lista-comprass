@@ -121,6 +121,22 @@ label input { color: var(--text); }
 .btn.ghost { background: transparent; border-color: transparent; }
 .btn.small { padding: 6px 12px; min-height: 36px; font-size: 0.9rem; }
 .btn.icon { font-size: 1.3rem; padding: 4px 10px; }
+
+/* Íconos de línea */
+.ic { flex-shrink: 0; vertical-align: -0.2em; }
+.btn, a.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.link { display: inline-flex; align-items: center; gap: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 3px; }
+.chip-btn { display: inline-flex; align-items: center; gap: 5px; }
+.del, .check { display: inline-flex; align-items: center; justify-content: center; }
+.note-btn { color: var(--muted); }
+.note .ic { vertical-align: -0.1em; opacity: 0.8; }
+.empty .ic { vertical-align: -0.25em; color: var(--accent); }
+.install > .ic { color: var(--accent); }
+h2 .ic { color: var(--muted); }
+.reports h2 .ic, .expiry summary .ic { color: #f59e0b; }
+.segmented.compact button { display: flex; align-items: center; justify-content: center; }
+.popup-promos-title { display: flex; align-items: center; gap: 5px; }
 .btn:disabled { opacity: 0.6; cursor: default; }
 
 .link {
@@ -225,7 +241,10 @@ label input { color: var(--text); }
 
 /* Notas */
 .note { font-size: 0.85rem; font-style: italic; color: var(--text); opacity: 0.85; }
-.note-btn { font-size: 1rem; opacity: 0.5; }
+.note-btn { font-size: 1rem; opacity: 0.75; }
+.suggest button .ic { color: var(--muted); margin-right: 4px; }
+.shop-mode .check svg { width: 24px; height: 24px; }
+.cat h3 .ic { color: var(--muted); }
 
 /* Modo súper: letras y casillas grandes, sin formulario ni botones de borrar */
 .shop-mode #add-form,
@@ -357,9 +376,9 @@ label input { color: var(--text); }
   cursor: pointer;
   border-radius: 999px;
 }
-.tabs button span { font-size: 1.6rem; line-height: 1; filter: grayscale(1); opacity: 0.55; transition: transform 0.15s; }
+.tabs button span { display: flex; color: var(--muted); transition: transform 0.15s, color 0.15s; }
 .tabs button.active { background: var(--accent-soft); }
-.tabs button.active span { filter: none; opacity: 1; transform: scale(1.1); }
+.tabs button.active span { color: var(--accent); transform: scale(1.08); }
 .tabs button { position: relative; }
 .tabs .dot {
   position: absolute;
