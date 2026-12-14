@@ -75,7 +75,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 35;
+const APP_VERSION = 36;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -523,11 +523,13 @@ function renderAuth() {
         <label>Email<input name="email" type="email" required autocomplete="email"></label>
         <label>Contraseña${passInput('password', reg ? 'new-password' : 'current-password')}</label>
         <button class="btn primary" type="submit">${reg ? 'Crear cuenta' : 'Entrar'}</button>
+        ${reg ? '' : `<button class="link" type="button" id="forgot">¿Olvidaste tu contraseña?</button>`}
         <button class="link" type="button" id="toggle-auth">${reg ? '¿Ya tenés cuenta? Entrá' : '¿No tenés cuenta? Registrate'}</button>
       </form>
     </div>`;
 
   bindPassToggles(app);
+  document.getElementById('forgot')?.addEventListener('click', () => openForgot(document.querySelector('#auth-form [name=email]').value.trim()));
   document.getElementById('toggle-auth').onclick = () => {
     state.authMode = reg ? 'login' : 'register';
     renderAuth();
@@ -2054,6 +2056,113 @@ function bindPassToggles(root) {
       b.setAttribute('aria-label', show ? 'Ocultar contraseña' : 'Ver contraseña');
     };
   });
+}
+
+// Olvidé mi contraseña: 1) se manda un código por mail  2) con el código se elige una nueva.
+// Se usa código (no link) porque el link del mail abriría el navegador en vez de la app instalada.
+function openForgot(prefill = '') {
+  const { wrap, form, close } = openDialog('Recuperar contraseña', `
+    <h2>Recuperar contraseña</h2>
+    <div data-step="1" class="stack">
+      <p class="muted">Te mandamos un código a tu email para que elijas una contraseña nueva.</p>
+      <input type="email" name="email" autocomplete="username" placeholder="Tu email" value="${esc(prefill)}">
+    </div>
+    <div data-step="2" class="stack" hidden>
+      <p class="muted" id="forgot-sent"></p>
+      <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="10" placeholder="Código del mail" class="code-input">
+      <label>Nueva contraseña${passInput('pass1', 'new-password', 'Mínimo 6 caracteres')}</label>
+      <label>Repetila${passInput('pass2', 'new-password')}</label>
+      <button type="button" class="link" id="forgot-resend">No me llegó, mandar de nuevo</button>
+    </div>
+    <p class="muted small" id="pass-msg" role="alert"></p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Cancelar</button>
+      <button class="btn primary" id="forgot-ok">Mandar código</button>
+    </div>`);
+  bindPassToggles(wrap);
+  const msg = wrap.querySelector('#pass-msg');
+  const okBtn = wrap.querySelector('#forgot-ok');
+  const step2 = wrap.querySelector('[data-step="2"]');
+  const els = form.elements;
+  let step = 1;
+  setTimeout(() => (prefill ? okBtn : els.email).focus(), 50);
+  // Los pass1/pass2 ocultos tienen "required": en el paso 1 se desactivan para que el form se pueda mandar
+  const setStep2Enabled = (on) => step2.querySelectorAll('input').forEach((i) => (i.disabled = !on));
+  setStep2Enabled(false);
+
+  async function sendCode() {
+    const email = els.email.value.trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      msg.textContent = 'Escribí tu email.';
+      els.email.focus();
+      return false;
+    }
+    if (!navigator.onLine) {
+      msg.textContent = 'Necesitás conexión.';
+      return false;
+    }
+    okBtn.disabled = true;
+    msg.textContent = '';
+    const { error } = await sb.auth.resetPasswordForEmail(email);
+    okBtn.disabled = false;
+    if (error) {
+      msg.textContent = /rate|seconds|security purposes/i.test(error.message)
+        ? 'Ya te mandamos un código hace poco. Esperá un minuto y probá de nuevo.'
+        : ERRORS[error.message] || error.message;
+      return false;
+    }
+    wrap.querySelector('#forgot-sent').textContent = `Si ${email} tiene cuenta, te llegó un mail con un código. Fijate también en Spam.`;
+    return true;
+  }
+
+  wrap.querySelector('#forgot-resend').onclick = async () => {
+    if (await sendCode()) toast('Código enviado de nuevo');
+  };
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (step === 1) {
+      if (!(await sendCode())) return;
+      step = 2;
+      wrap.querySelector('[data-step="1"]').hidden = true;
+      step2.hidden = false;
+      setStep2Enabled(true);
+      okBtn.textContent = 'Guardar';
+      els.code.focus();
+      return;
+    }
+    const email = els.email.value.trim().toLowerCase();
+    const token = els.code.value.replace(/\D/g, '');
+    if (token.length < 6) {
+      msg.textContent = 'Escribí el código que te llegó por mail.';
+      els.code.focus();
+      return;
+    }
+    if (els.pass1.value !== els.pass2.value) {
+      msg.textContent = 'Las dos contraseñas no coinciden.';
+      els.pass2.focus();
+      return;
+    }
+    okBtn.disabled = true;
+    msg.textContent = '';
+    const { error: vErr } = await sb.auth.verifyOtp({ email, token, type: 'recovery' });
+    if (vErr) {
+      okBtn.disabled = false;
+      msg.textContent = /expired|invalid/i.test(vErr.message) ? 'El código no es correcto o ya venció. Pedí uno nuevo.' : vErr.message;
+      return;
+    }
+    const { error } = await sb.auth.updateUser({ password: els.pass1.value });
+    okBtn.disabled = false;
+    if (error && !/different from the old/i.test(error.message)) {
+      msg.textContent = ERRORS[error.message] || error.message;
+      return;
+    }
+    try {
+      if (window.PasswordCredential) await navigator.credentials.store(new PasswordCredential({ id: email, password: els.pass1.value }));
+    } catch {}
+    close();
+    toast('Listo, ya entraste con tu contraseña nueva');
+  };
 }
 
 // Cambiar contraseña: se escribe dos veces, se puede ver, y el gestor de contraseñas
