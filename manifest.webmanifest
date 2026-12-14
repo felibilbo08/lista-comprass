@@ -30,7 +30,7 @@
     }
   ],
   "share_target": {
-    "action": "./?share=1",
+    "action": "./index.html",
     "method": "GET",
     "params": { "title": "title", "text": "text", "url": "url" }
   }
