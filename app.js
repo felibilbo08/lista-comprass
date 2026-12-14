@@ -73,7 +73,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 32;
+const APP_VERSION = 33;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -341,11 +341,14 @@ if (SUPABASE_URL.includes('TU-PROYECTO') || SUPABASE_ANON_KEY.includes('TU-ANON-
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 // Link de invitación: ?join=CODIGO (se guarda por si primero hay que iniciar sesión)
-const joinParam = new URLSearchParams(location.search).get('join');
-if (joinParam) {
-  store.set('pendingJoin', joinParam.toUpperCase());
-  history.replaceState(null, '', location.pathname);
-}
+const urlParams = new URLSearchParams(location.search);
+const joinParam = urlParams.get('join');
+if (joinParam) store.set('pendingJoin', joinParam.toUpperCase());
+// Texto compartido desde otra app (WhatsApp → Compartir → Súper) y atajos del ícono ("Agregar", "Modo súper")
+const sharedText = ['title', 'text', 'url'].map((k) => urlParams.get(k)).filter(Boolean).join('\n');
+if (urlParams.has('share') && sharedText) store.set('pendingShare', sharedText);
+if (urlParams.get('action')) store.set('pendingAction', urlParams.get('action'));
+if (joinParam || urlParams.has('share') || urlParams.has('action')) history.replaceState(null, '', location.pathname);
 
 let currentUid; // undefined hasta el primer evento, así siempre se renderiza algo
 sb.auth.onAuthStateChange((_event, session) => {
@@ -493,6 +496,8 @@ async function afterAuth() {
   }
 
   await loadGroups();
+  // Si llegó algo compartido o un atajo y hay una sola lista, se abre directo esa
+  if (!target && state.groups.length === 1 && (store.get('pendingShare') || store.get('pendingAction'))) target = state.groups[0].id;
   if (target && state.groups.some((g) => g.id === target)) openGroup(target);
   else renderGroups();
 }
@@ -651,6 +656,7 @@ async function openGroup(id) {
     renderList();
   }
   subscribe(id);
+  handlePending();
   state.purchases = cacheGet(`purchases:${id}`) || [];
   await Promise.all([loadItems(), loadMembers(), loadHistory(), refreshPurchases()]);
 }
@@ -812,6 +818,13 @@ function renderGroup() {
   });
   nameInput.addEventListener('focus', () => renderSuggestions(nameInput.value));
   nameInput.addEventListener('blur', () => setTimeout(() => (suggest.hidden = true), 150));
+  // Si se pega un texto con varios productos ("leche, pan y 2 kg de papa"), se abre el cartel para confirmarlos
+  nameInput.addEventListener('paste', (e) => {
+    const items = parseListText(e.clipboardData?.getData('text') || '');
+    if (items.length < 2) return;
+    e.preventDefault();
+    openPasteDialog(items);
+  });
   suggest.onclick = (e) => {
     const h = state.history.find((x) => x.name_key === e.target.closest('[data-key]')?.dataset.key);
     if (!h) return;
@@ -1216,6 +1229,141 @@ function openFavorites() {
     picked.forEach((h) => insertItem({ name: h.name, quantity: h.quantity, category: h.category }));
     if (picked.length) toast(`Agregaste ${picked.length} favorito${picked.length === 1 ? '' : 's'}`);
   };
+}
+
+// ───────────── Pegar o compartir una lista ─────────────
+// Entiende mensajes como "leche, pan y 2 kg de papa", una lista con un producto por renglón,
+// o el mensaje que manda esta misma app por WhatsApp (con categorías y cantidades entre paréntesis).
+// Saca saludos y pedidos: "hola me traés tomate porfa" → "tomate"
+function cleanAsk(text) {
+  let t = text.trim();
+  let prev;
+  do {
+    prev = t;
+    t = t
+      // (?=[\s,:]|$) en vez de \b: con acentos y ñ el \b corta mal ("pañales" no es "pa" + "ñales")
+      .replace(/^(hola+|buenas|buen d[ií]a|che|ma|pa|mami|papi|amor|porfa|por favor)(?=[\s,:]|$)[\s,:]*/i, '')
+      .replace(/^(me\s+|nos\s+)?(tra[eé]s|tra[eé]|traeme|compr[aá]s|compr[aá]|comprame|pod[eé]s comprar|necesito|necesitamos|falta|faltan|hay que comprar|anot[aá])(?=[\s,:]|$)[\s,:]*/i, '')
+      .replace(/[\s,]+(porfa|por favor|gracias)$/i, '')
+      .trim();
+  } while (t !== prev);
+  return t;
+}
+
+function parseListText(text) {
+  const out = [];
+  let cat = null;
+  for (const raw of String(text).replace(/\r/g, '').split('\n')) {
+    const plain = raw.replace(/[*_~]/g, '').replace(/\p{Extended_Pictographic}|️|‍/gu, '').trim();
+    if (!plain) continue;
+    // Renglones que son una categoría ("Verdulería") o el título del mensaje ("*Familia*")
+    const hint = CATEGORIES.find((c) => normalize(c.name) === normalize(plain.replace(/:$/, '')));
+    if (hint) {
+      cat = hint.name;
+      continue;
+    }
+    if (/^\s*\*[^*]+\*\s*$/.test(raw.replace(/\p{Extended_Pictographic}|️/gu, ''))) continue;
+    if (/^https?:\/\//i.test(plain)) continue;
+
+    const line = plain.replace(/^([-•·+>]|\d+[.)])\s*/, '');
+    for (let part of line.split(/\s*[,;]\s*|\s+y\s+|\s+e\s+/i)) {
+      part = cleanAsk(part.replace(/\s+[—–-]\s+.*$/, '').replace(/[¿?¡!.]/g, '')); // " — nota" se descarta
+      if (!part) continue;
+      let num = null;
+      let unit = null;
+      const paren = part.match(/^(.*?)\s*\(([^)]+)\)$/); // "Leche (2 l)"
+      if (paren) {
+        part = paren[1];
+        ({ num, unit } = parseQty(paren[2]));
+      }
+      const times = part.match(/^(.*?)\s*[x×]\s*(\d+)$/i); // "Huevos x12"
+      if (!num && times) {
+        part = times[1];
+        num = times[2];
+        unit = 'u';
+      }
+      const trail = part.match(/^(.*?)\s+(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|gramos?|l|lts?|litros?|ml|cc)$/i); // "Papa 2kg"
+      if (!num && trail) {
+        part = trail[1];
+        num = trail[2];
+        unit = unitKey(trail[3]);
+      }
+      const spoken = parseSpoken(part); // "2 kilos de papa"
+      if (!num && spoken.num) {
+        num = spoken.num;
+        unit = spoken.unit;
+      }
+      const name = spoken.name.trim();
+      if (!name || name.length > 100 || out.some((o) => normalize(o.name) === normalize(name))) continue;
+      out.push({ name, quantity: formatQty(num, unit), cat });
+    }
+  }
+  return out.slice(0, 60);
+}
+
+function openPasteDialog(items) {
+  const fallback = store.get('lastCategory') || 'Almacén';
+  const rows = items.map((it, i) => {
+    // Categoría preseleccionada: la de la última vez, la del mensaje o la última usada. Se puede cambiar acá.
+    const h = state.history.find((x) => normalize(x.name) === normalize(it.name));
+    const inList = isPending(it.name);
+    return `
+      <li class="paste-row">
+        <label class="fav-row ${inList ? 'disabled' : ''}">
+          <input type="checkbox" name="pick" value="${i}" ${inList ? 'disabled' : 'checked'}>
+          <span class="grow">${esc(h?.name ?? it.name)}${inList ? ' <span class="muted">· ya está</span>' : ''}</span>
+          ${it.quantity ? `<span class="muted">${esc(it.quantity)}</span>` : ''}
+        </label>
+        ${inList ? '' : `<select name="cat-${i}" class="paste-cat" aria-label="Categoría">${categoryOptions(h?.category || it.cat || fallback)}</select>`}
+      </li>`;
+  }).join('');
+
+  const { form, close } = openDialog('Agregar productos', `
+    <h2>Agregar productos</h2>
+    <ul class="fav-list">${rows}</ul>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Cancelar</button>
+      <button class="btn primary">Agregar</button>
+    </div>`);
+  form.classList.add('fav-sheet');
+  const btn = form.querySelector('.btn.primary');
+  const picked = () => [...form.querySelectorAll('input[name=pick]:checked')].map((i) => Number(i.value));
+  const update = () => {
+    const n = picked().length;
+    btn.disabled = !n;
+    btn.textContent = n ? `Agregar ${n}` : 'Agregar';
+  };
+  form.onchange = update;
+  update();
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const list = picked();
+    const cats = list.map((i) => form.elements[`cat-${i}`]?.value);
+    close();
+    list.forEach((i, k) => {
+      const it = items[i];
+      const h = state.history.find((x) => normalize(x.name) === normalize(it.name));
+      insertItem({ name: h?.name ?? it.name, quantity: it.quantity, category: cats[k] || fallback });
+    });
+    if (list.length) toast(`Agregaste ${list.length} producto${list.length === 1 ? '' : 's'}`);
+  };
+}
+
+// Lo que llegó compartido desde otra app o desde un atajo del ícono, una vez abierta la lista
+function handlePending() {
+  const shared = store.get('pendingShare');
+  if (shared) {
+    store.set('pendingShare', null);
+    const items = parseListText(shared);
+    if (items.length) openPasteDialog(items);
+    else toast('No encontré productos en lo que compartiste');
+  }
+  const action = store.get('pendingAction');
+  if (action) {
+    store.set('pendingAction', null);
+    if (action === 'shop') setShopMode(true);
+    if (action === 'add') document.querySelector('#add-form input[name=name]')?.focus();
+  }
 }
 
 // ───────────── Historial de compras ─────────────
