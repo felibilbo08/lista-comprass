@@ -1,4 +1,4 @@
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+﻿import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // ───────────── Íconos de línea (toman el color del texto) ─────────────
@@ -81,7 +81,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 43;
+const APP_VERSION = 44;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -782,8 +782,8 @@ function renderGroup() {
       <div class="grow">
         <h1 class="title-row"><span id="group-title">${esc(g.name)}</span>${isOwner ? `<button class="link title-edit" id="rename" aria-label="Cambiar nombre">${icon('note', 16)}</button>` : ''}</h1>
       </div>
-      <button class="btn small" id="members-btn" aria-label="Miembros">${icon('users', 18)}<span id="members-count">${state.members.length || ''}</span></button>
-      <button class="btn small icon-only" id="more" aria-label="Más opciones" aria-haspopup="menu">${icon('more', 20)}</button>
+      <button class="btn ghost head-btn" id="members-btn" aria-label="Miembros">${icon('users', 22)}<span id="members-count">${state.members.length || ''}</span></button>
+      <button class="btn ghost head-btn" id="more" aria-label="Más opciones" aria-haspopup="menu">${icon('more', 22)}</button>
     </header>
 
     <div id="shoppers" class="shoppers" hidden></div>
@@ -828,7 +828,7 @@ function renderGroup() {
   document.getElementById('more').onclick = (e) => openMenu(e.currentTarget, [
     ['history', 'Historial', renderPurchases],
     ['sort', 'Ordenar', openSortDialog],
-    ['send', 'Mandar por WhatsApp', shareWhatsApp],
+    ['send', 'WhatsApp', shareWhatsApp],
   ]);
   document.getElementById('favs').onclick = openFavorites;
   document.getElementById('templates').onclick = openTemplates;
