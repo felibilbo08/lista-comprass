@@ -81,7 +81,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 42;
+const APP_VERSION = 43;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -802,8 +802,8 @@ function renderGroup() {
         <select name="category" aria-label="Categoría">${categoryOptions(lastCat)}</select>
       </div>
       <div class="add-extras">
-        <button type="button" class="link" id="favs">${icon('star', 16)} Favoritos</button>
-        <button type="button" class="link" id="templates">${icon('list', 16)} Listas</button>
+        <button type="button" class="pill" id="favs">${icon('star', 16)} Favoritos</button>
+        <button type="button" class="pill" id="templates">${icon('list', 16)} Listas</button>
       </div>
     </form>
 
