@@ -50,13 +50,16 @@
   color-scheme: dark;
 }
 
+:root[data-font="small"] { font-size: 14px; }
+:root[data-font="large"] { font-size: 19px; }
+
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 16px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font: 1rem/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -167,6 +170,7 @@ h2 .ic { color: var(--muted); }
 .grip { display: flex; padding: 10px 12px; color: var(--muted); cursor: grab; touch-action: none; user-select: none; }
 .dragging .grip { cursor: grabbing; color: var(--accent); }
 .shop-mode #sort-cats,
+.shop-mode #templates,
 .shop-mode #favs { display: none; }
 
 /* Sin conexión */
@@ -276,7 +280,10 @@ select.unit, .add select.unit { flex: 0 0 72px; width: 72px; padding-left: 8px; 
 .sheet .row > .qty-num, .sheet .row > select.unit { flex: 1 1 0; width: auto; }
 
 /* Acciones de la lista */
-.group-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.group-actions { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+.group-actions::-webkit-scrollbar { display: none; }
+.group-actions .btn { flex: none; }
+.group-actions { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); padding-right: 40px; }
 
 /* Sugerencias al escribir */
 .suggest-wrap { position: relative; }
@@ -774,3 +781,35 @@ label.set-row .set-label { flex: 1 1 0; max-width: none; }
 .paste-row { display: flex; flex-direction: column; }
 .paste-row .fav-row { padding-bottom: 6px; }
 .paste-cat { margin: 0 14px 10px 44px; width: calc(100% - 58px); min-height: 38px; padding: 6px 10px; font-size: 0.9rem; }
+
+/* Menú propio de opciones (reemplaza el del celular) */
+select {
+  pointer-events: none;
+  appearance: none; -webkit-appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 24px;
+  text-overflow: ellipsis;
+}
+select.unit, .add select.unit { padding-right: 20px; }
+.pick-sheet { max-height: 88vh; overflow-y: auto; }
+.pick-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pick {
+  display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 8px 12px; min-width: 0;
+  font: inherit; font-size: 0.95rem; text-align: left; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 12px; cursor: pointer;
+}
+.pick span { min-width: 0; overflow-wrap: anywhere; }
+.pick .ic { color: var(--muted); }
+.pick.active { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.pick.active .ic { color: var(--accent); }
+
+/* Listas armadas */
+.draft-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 14px; }
+.draft-row .grow { overflow-wrap: anywhere; }
+.draft-row select { flex: none; width: 124px; min-height: 38px; padding: 6px 24px 6px 10px; font-size: 0.85rem; }
+#draft[hidden] { display: none; }
+.sheet .edit-head h2 { min-width: 0; }
+.segmented.compact#font-picker button { width: 42px; height: 34px; padding: 0; font-weight: 600; }
