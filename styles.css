@@ -760,7 +760,10 @@ label.set-row .set-label { flex: 1 1 0; max-width: none; }
 .celebrate-card strong { font-size: 1.25rem; }
 .celebrate-icon { color: var(--accent); display: flex; }
 /* Miembros */
-#members-btn { gap: 5px; padding: 6px 10px; }
+.head-btn { min-height: 40px; padding: 6px 8px; border-radius: 999px; }
+.head-btn:active { background: var(--bg); }
+#members-btn { gap: 4px; font-size: 0.9rem; }
+#more { margin-left: -6px; }
 #members-count:empty { display: none; }
 .members-sheet { max-height: 88vh; overflow-y: auto; }
 .member-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
