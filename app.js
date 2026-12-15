@@ -56,7 +56,22 @@ const ICON_PATHS = {
   sparkle: '<path d="M11 3l1.8 4.7 4.7 1.8-4.7 1.8L11 16l-1.8-4.7L4.5 9.5l4.7-1.8z"/><path d="M19 14l.7 1.8 1.8.7-1.8.7L19 19l-.7-1.8-1.8-.7 1.8-.7z"/>',
   soap: '<path d="M7 11h10v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z"/><path d="M10 11V8h4v3M12 8V4h4"/>',
   bag: '<path d="M5 8h14l-1 13H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/>',
+  // Para las categorías propias
+  paw: '<circle cx="5.5" cy="11" r="2"/><circle cx="9" cy="6.5" r="2"/><circle cx="15" cy="6.5" r="2"/><circle cx="18.5" cy="11" r="2"/><path d="M12 12c-3 0-6 4-6 6.5C6 20 7.2 21 8.7 21c1.3 0 2.1-.8 3.3-.8s2 .8 3.3.8c1.5 0 2.7-1 2.7-2.5C18 16 15 12 12 12z"/>',
+  pill: '<path d="M10.5 20.5a5 5 0 0 1-7-7l7-7a5 5 0 0 1 7 7z"/><path d="m8.5 8.5 7 7"/>',
+  baby: '<circle cx="12" cy="9" r="5"/><path d="M10 8.5h.01M14 8.5h.01M10.5 11a2 2 0 0 0 3 0"/><path d="M6 21a6 6 0 0 1 12 0"/>',
+  gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v9h14v-9M12 8v13"/><path d="M12 8C10 8 7 7.5 7 5.5S9.5 3 12 8zM12 8c2 0 5-.5 5-2.5S14.5 3 12 8z"/>',
+  home: '<path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>',
+  coffee: '<path d="M4 9h13v5a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5z"/><path d="M17 11h1.5a2.5 2.5 0 0 1 0 5H17M8 3v3M12 3v3"/>',
+  fish: '<path d="M3 12s4-6 10-6c4 0 7 3 8 6-1 3-4 6-8 6-6 0-10-6-10-6z"/><path d="M3 12 1 9v6z"/><circle cx="16" cy="11" r="1"/>',
+  cake: '<path d="M4 21h16v-8H4z"/><path d="M4 16c2 0 2-1.5 4-1.5s2 1.5 4 1.5 2-1.5 4-1.5 2 1.5 4 1.5M12 13V9M12 5.5v.01"/>',
+  heart: '<path d="M12 20s-8-4.8-8-10.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15.2 12 20 12 20z"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M4 21a2 2 0 0 1 2-2h14"/>',
+  shirt: '<path d="M8 3 3 6l2 4 2-1v12h10V9l2 1 2-4-5-3a4 4 0 0 1-8 0z"/>',
+  wine: '<path d="M8 3h8l-.5 6a3.5 3.5 0 0 1-7 0z"/><path d="M12 12.5V20M8.5 21h7"/>',
 };
+// Íconos que se pueden elegir para una categoría nueva
+const CUSTOM_ICONS = ['paw', 'pill', 'baby', 'gift', 'home', 'coffee', 'fish', 'cake', 'wine', 'heart', 'book', 'shirt', 'leaf', 'meat', 'milk', 'bread', 'can', 'bottle', 'snow', 'sparkle', 'soap', 'star', 'tag', 'bag'];
 const icon = (name, size = 18) =>
   `<svg class="ic" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] || ''}</svg>`;
 
@@ -78,15 +93,23 @@ function orderedCategories() {
   const order = state.group?.category_order || [];
   const rank = (name) => {
     const i = order.indexOf(name);
-    return i === -1 ? 100 + CATEGORIES.findIndex((c) => c.name === name) : i;
+    // Sin orden guardado: las propias van antes de "Otros"
+    const base = allCats().findIndex((c) => c.name === name);
+    return i === -1 ? 100 + (name === 'Otros' ? 99 : base) : i;
   };
-  return [...CATEGORIES].sort((a, b) => rank(a.name) - rank(b.name));
+  return allCats().sort((a, b) => rank(a.name) - rank(b.name));
 }
-const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
+// Las de siempre + las que creó la familia en esta lista ("Mascotas")
+const allCats = () => [
+  ...CATEGORIES,
+  ...(state.group?.custom_categories || []).map((c) => ({ name: c.name, svg: c.svg, emoji: '🔹', custom: true })),
+];
+const isCategory = (name) => allCats().some((c) => c.name === name);
+const catIcon = (name, size = 16) => icon(allCats().find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 46;
+const APP_VERSION = 47;
 
-const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
+const categoryOf = (item) => (isCategory(item.category) ? item.category : 'Otros');
 
 const app = document.getElementById('app');
 const state = { session: null, profile: null, groups: [], group: null, items: [], members: [], channel: null, authMode: 'login', filter: 'Todas', tab: 'list',
@@ -870,6 +893,14 @@ async function loadItems() {
   cacheSet(`items:${gid}`, data);
   state.items = withPending(data, gid);
   renderList();
+  // Alguien creó una categoría nueva: se traen las categorías de la lista
+  if (data.some((i) => i.category && !isCategory(i.category))) {
+    const { data: g } = await sb.from('groups').select('custom_categories, category_order').eq('id', gid).single();
+    if (g && state.group?.id === gid) {
+      Object.assign(state.group, g);
+      renderList();
+    }
+  }
 }
 
 async function loadMembers() {
@@ -1125,7 +1156,7 @@ function renderSuggestions(text) {
 // (categoría y unidad preseleccionadas) para revisarlo, poner la cantidad y confirmar con +
 function fillFromHistory(form, h) {
   form.elements.name.value = h.name;
-  if (CATEGORIES.some((c) => c.name === h.category)) form.elements.category.value = h.category;
+  if (isCategory(h.category)) form.elements.category.value = h.category;
   form.elements.qty_num.value = '';
   delete form.dataset.unitTouched;
   suggestUnit(form);
@@ -1243,6 +1274,7 @@ function openSortDialog() {
     <li data-cat="${esc(c.name)}">
       ${catIcon(c.name, 18)}
       <span class="grow">${esc(c.name)}</span>
+      ${c.custom ? `<button type="button" class="del" data-del-cat="${esc(c.name)}" aria-label="Borrar ${esc(c.name)}">${icon('trash', 18)}</button>` : ''}
       <span class="grip" aria-label="Mover ${esc(c.name)}">${icon('grip', 20)}</span>
     </li>`).join('');
 
@@ -1272,7 +1304,22 @@ function openSortDialog() {
     if (e.target === wrap) close();
   });
   wrap.querySelector('[data-cancel]').onclick = close;
-  wrap.querySelector('[data-reset]').onclick = () => (list.innerHTML = rows(CATEGORIES));
+  // Orden de fábrica: las de siempre, las propias y "Otros" al final
+  wrap.querySelector('[data-reset]').onclick = () => (list.innerHTML = rows(allCats().sort((a, b) => (a.name === 'Otros') - (b.name === 'Otros'))));
+  // Borrar una categoría propia: lo que tenía pasa a "Otros"
+  list.addEventListener('click', async (e) => {
+    const name = e.target.closest('[data-del-cat]')?.dataset.delCat;
+    if (!name) return;
+    const count = visibleItems().filter((i) => i.category === name).length;
+    const ok = await sheet({ title: `¿Borrar "${name}"?`, message: count ? `Lo que tiene (${count}) pasa a "Otros".` : '', confirmText: 'Borrar', danger: true });
+    if (!ok) return;
+    const { data, error } = await sb.rpc('remove_category', { p_group: g.id, p_name: name });
+    if (error) return fail(isNetworkError(error) ? offlineError : error);
+    g.custom_categories = data;
+    state.items.forEach((i) => i.category === name && (i.category = 'Otros'));
+    list.querySelector(`[data-cat="${CSS.escape(name)}"]`)?.remove();
+    renderList();
+  });
 
   // Se agarra de las rayitas. La fila agarrada no se mueve en la página: se mueven las vecinas
   // (así el dedo no pierde la fila).
@@ -1443,7 +1490,7 @@ async function loadTemplates(gid) {
   return data;
 }
 
-const knownCategory = (c) => (CATEGORIES.some((x) => x.name === c) ? c : 'Otros');
+const knownCategory = (c) => (isCategory(c) ? c : 'Otros');
 
 async function openTemplates() {
   const gid = state.group?.id;
@@ -1688,7 +1735,7 @@ function parseListText(text) {
     const plain = raw.replace(/[*_~]/g, '').replace(/\p{Extended_Pictographic}|️|‍/gu, '').trim();
     if (!plain) continue;
     // Renglones que son una categoría ("Verdulería") o el título del mensaje ("*Familia*")
-    const hint = CATEGORIES.find((c) => normalize(c.name) === normalize(plain.replace(/:$/, '')));
+    const hint = allCats().find((c) => normalize(c.name) === normalize(plain.replace(/:$/, '')));
     if (hint) {
       cat = hint.name;
       continue;
@@ -2422,23 +2469,76 @@ function openDialog(label, inner) {
 function openPicker(select) {
   document.activeElement?.blur?.();
   const title = select.getAttribute('aria-label') || select.closest('label')?.firstChild?.textContent?.trim() || 'Elegir';
+  let isCatSelect = false;
   const options = [...select.options].map((o, i) => {
-    const cat = CATEGORIES.some((c) => c.name === o.value);
+    const cat = isCategory(o.value);
+    isCatSelect ||= cat;
     return `<button type="button" class="pick ${o.selected ? 'active' : ''}" data-pick="${i}">${cat ? catIcon(o.value, 20) : ''}<span>${esc(cat ? o.value : o.textContent.trim())}</span></button>`;
   }).join('');
-  const { wrap, form, close } = openDialog(title, `<h2>${esc(title)}</h2><div class="pick-grid">${options}</div>`);
+  // En las categorías, al final: "+ Nueva" para crear una propia
+  const add = isCatSelect && state.group ? `<button type="button" class="pick pick-new" data-new-cat>${icon('plus', 20)}<span>Nueva</span></button>` : '';
+  const { wrap, form, close } = openDialog(title, `<h2>${esc(title)}</h2><div class="pick-grid">${options}${add}</div>`);
   form.classList.add('pick-sheet');
   wrap.querySelector('.pick.active')?.scrollIntoView({ block: 'nearest' });
-  form.onclick = (e) => {
+  const choose = (i) => {
+    if (select.selectedIndex === i) return;
+    select.selectedIndex = i;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  form.onclick = async (e) => {
+    if (e.target.closest('[data-new-cat]')) {
+      close();
+      const name = await newCategory();
+      if (!name) return;
+      // Se agrega a este menú y queda elegida; los demás menús ya la traen al dibujarse
+      if (![...select.options].some((o) => o.value === name)) select.add(new Option(name, name), [...select.options].findIndex((o) => o.value === 'Otros'));
+      return choose([...select.options].findIndex((o) => o.value === name));
+    }
     const i = e.target.closest('[data-pick]')?.dataset.pick;
     if (i == null) return;
     close();
-    if (select.selectedIndex === Number(i)) return;
-    select.selectedIndex = Number(i);
-    select.dispatchEvent(new Event('change', { bubbles: true }));
+    choose(Number(i));
   };
   form.onsubmit = (e) => e.preventDefault();
 }
+// Crear una categoría propia: nombre + ícono. Devuelve el nombre (o null si se cancela)
+function newCategory() {
+  const g = state.group;
+  return new Promise((resolve) => {
+    let svg = 'tag';
+    const { form, close } = openDialog('Nueva categoría', `
+      <h2>Nueva categoría</h2>
+      <input name="name" required maxlength="24" autocomplete="off" placeholder="Ej: Mascotas, Farmacia" aria-label="Nombre">
+      <div class="icon-grid">${CUSTOM_ICONS.map((ic) => `<button type="button" class="icon-opt ${ic === svg ? 'active' : ''}" data-icon="${ic}" aria-label="${ic}">${icon(ic, 22)}</button>`).join('')}</div>
+      <div class="sheet-actions">
+        <button type="button" class="btn" data-cancel>Cancelar</button>
+        <button class="btn primary">Crear</button>
+      </div>`);
+    form.querySelector('[data-cancel]').addEventListener('click', () => resolve(null));
+    form.closest('.sheet-backdrop').addEventListener('click', (e) => e.target === e.currentTarget && resolve(null));
+    form.querySelector('.icon-grid').onclick = (e) => {
+      const b = e.target.closest('[data-icon]');
+      if (!b) return;
+      svg = b.dataset.icon;
+      form.querySelectorAll('.icon-opt').forEach((x) => x.classList.toggle('active', x === b));
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const name = form.elements.name.value.trim();
+      if (!name) return;
+      const btn = form.querySelector('.btn.primary');
+      btn.disabled = true;
+      const { data, error } = await sb.rpc('add_category', { p_group: g.id, p_name: name, p_icon: svg });
+      btn.disabled = false;
+      if (error) return fail(isNetworkError(error) ? offlineError : error);
+      g.custom_categories = data;
+      close();
+      resolve(data.at(-1).name);
+    };
+    form.elements.name.focus();
+  });
+}
+
 document.addEventListener('click', (e) => {
   if (!(e.target instanceof Element) || !e.detail) return; // solo toques de verdad
   for (const select of (e.target.closest('form') || e.target).querySelectorAll('select')) {
