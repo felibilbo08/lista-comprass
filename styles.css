@@ -807,12 +807,17 @@ select.unit, .add select.unit { padding-right: 20px; }
 .segmented.compact#font-picker button { width: 42px; height: 34px; padding: 0; font-weight: 600; }
 
 /* Favoritos y Listas dentro del cuadro de agregar */
-.add-extras { display: flex; gap: 18px; padding: 2px 2px 0; }
-.add-extras .link { font-size: 0.9rem; font-weight: 600; color: var(--muted); padding: 4px 0; }
-.add-extras .link .ic { color: var(--accent); }
+.add-extras { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.add-extras .pill {
+  display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 6px 10px;
+  font: inherit; font-size: 0.9rem; font-weight: 600; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 999px; cursor: pointer;
+}
+.add-extras .pill:active { background: var(--accent-soft); }
+.add-extras .pill .ic { color: var(--accent); }
 
 /* Modo súper */
-.shop-btn { width: 100%; min-height: 48px; font-size: 1rem; }
+.shop-btn { width: 100%; min-height: 44px; }
 .shop-btn .ic { color: var(--accent); }
 .shop-btn.primary .ic { color: inherit; }
 
