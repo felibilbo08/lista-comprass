@@ -1,9 +1,9 @@
 ﻿// Service worker: permite instalar la app y abrirla sin conexión (muestra la última versión cargada)
-const CACHE = 'lista-super-v44';
+const CACHE = 'lista-super-v45';
 // Librerías de otros sitios (Supabase, mapa). Tienen la versión en el link, así que no cambian: se guardan aparte
 const CDN_CACHE = 'lista-super-cdn';
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com'];
-const SHELL = ['./', './index.html', './styles.css', './app.js', './config.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
+const SHELL = ['./', './index.html', './styles.css', './app.js', './config.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './badge.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))));
@@ -13,6 +13,38 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== CDN_CACHE).map((k) => caches.delete(k)))));
   self.clients.claim();
+});
+
+// Avisos ("Mamá está en el súper"): llegan aunque la app esté cerrada
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data.json(); } catch { d = { body: e.data?.text() }; }
+  e.waitUntil(Promise.all([
+    self.registration.showNotification(d.title || 'Lista del súper', {
+      body: d.body || '',
+      tag: d.tag,
+      renotify: !!d.tag,
+      icon: 'icon-192.png',
+      badge: 'badge.png',
+      data: { group: d.group },
+    }),
+    // Número en el ícono (en los celulares que lo permiten)
+    d.badge != null && self.navigator.setAppBadge ? self.navigator.setAppBadge(d.badge).catch(() => {}) : null,
+  ]));
+});
+
+// Tocar el aviso abre la app en esa lista (si ya estaba abierta, la trae adelante)
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const group = e.notification.data?.group;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    const open = list[0];
+    if (open) {
+      if (group) open.postMessage({ openGroup: group });
+      return open.focus();
+    }
+    return self.clients.openWindow(group ? `./?group=${group}` : './');
+  }));
 });
 
 self.addEventListener('fetch', (e) => {
