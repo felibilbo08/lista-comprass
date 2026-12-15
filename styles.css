@@ -169,9 +169,6 @@ h2 .ic { color: var(--muted); }
 .sort-list li.dragging { background: var(--accent-soft); box-shadow: var(--shadow-strong); position: relative; z-index: 1; }
 .grip { display: flex; padding: 10px 12px; color: var(--muted); cursor: grab; touch-action: none; user-select: none; }
 .dragging .grip { cursor: grabbing; color: var(--accent); }
-.shop-mode #sort-cats,
-.shop-mode #templates,
-.shop-mode #favs { display: none; }
 
 /* Sin conexión */
 .net {
@@ -280,10 +277,6 @@ select.unit, .add select.unit { flex: 0 0 72px; width: 72px; padding-left: 8px; 
 .sheet .row > .qty-num, .sheet .row > select.unit { flex: 1 1 0; width: auto; }
 
 /* Acciones de la lista */
-.group-actions { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
-.group-actions::-webkit-scrollbar { display: none; }
-.group-actions .btn { flex: none; }
-.group-actions { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); padding-right: 40px; }
 
 /* Sugerencias al escribir */
 .suggest-wrap { position: relative; }
@@ -330,7 +323,6 @@ select.unit, .add select.unit { flex: 0 0 72px; width: 72px; padding-left: 8px; 
 /* Modo súper: letras y casillas grandes, sin formulario ni botones de borrar */
 .shop-mode #add-form,
 .shop-mode .del,
-.shop-mode #share-wa,
 .shop-mode .group-foot { display: none; }
 .shop-mode .item { padding: 16px 14px; gap: 16px; }
 .shop-mode .check { width: 42px; height: 42px; font-size: 1.3rem; border-width: 3px; }
@@ -813,3 +805,30 @@ select.unit, .add select.unit { padding-right: 20px; }
 #draft[hidden] { display: none; }
 .sheet .edit-head h2 { min-width: 0; }
 .segmented.compact#font-picker button { width: 42px; height: 34px; padding: 0; font-weight: 600; }
+
+/* Favoritos y Listas dentro del cuadro de agregar */
+.add-extras { display: flex; gap: 18px; padding: 2px 2px 0; }
+.add-extras .link { font-size: 0.9rem; font-weight: 600; color: var(--muted); padding: 4px 0; }
+.add-extras .link .ic { color: var(--accent); }
+
+/* Modo súper */
+.shop-btn { width: 100%; min-height: 48px; font-size: 1rem; }
+.shop-btn .ic { color: var(--accent); }
+.shop-btn.primary .ic { color: inherit; }
+
+/* Menú desplegable (⋯) */
+.menu-pop {
+  position: fixed; z-index: 60; min-width: 210px; padding: 6px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+  display: flex; flex-direction: column;
+  animation: menu-in 0.14s ease-out; transform-origin: top right;
+}
+@keyframes menu-in { from { opacity: 0; transform: scale(0.92); } }
+.menu-pop button {
+  display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 8px 12px;
+  font: inherit; color: var(--text); text-align: left;
+  background: none; border: none; border-radius: 10px; cursor: pointer;
+}
+.menu-pop button:active, .menu-pop button:focus-visible { background: var(--bg); outline: none; }
+.menu-pop .ic { color: var(--muted); }
