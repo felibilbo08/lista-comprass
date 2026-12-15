@@ -41,6 +41,7 @@ const ICON_PATHS = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   list: '<rect x="4" y="4" width="16" height="17" rx="2"/><path d="M9 2.5h6v3H9zM8 11h8M8 15.5h5"/>',
   text: '<path d="M3 19 8.5 5 14 19M5 14h7"/><path d="M15.5 19 18.5 11.5 21.5 19M16.6 16.5h3.8"/>',
+  more: '<circle cx="12" cy="5" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/>',
   // Categorías
   leaf: '<path d="M5 19C5 11 10 5 20 4c-1 10-7 15-15 15z"/><path d="M5 19l8-8"/>',
   meat: '<path d="M15 4c3.5.5 6 3.5 5 8-1 5-6 8-11 8-3 0-5-1.5-5-4 0-3 3-4 4-6.5S9 5 11 4.3 13.5 3.8 15 4z"/><circle cx="14.5" cy="10" r="2.2"/>',
@@ -80,7 +81,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 41;
+const APP_VERSION = 42;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -781,19 +782,11 @@ function renderGroup() {
       <div class="grow">
         <h1 class="title-row"><span id="group-title">${esc(g.name)}</span>${isOwner ? `<button class="link title-edit" id="rename" aria-label="Cambiar nombre">${icon('note', 16)}</button>` : ''}</h1>
       </div>
-      <button class="btn small icon-only" id="history" aria-label="Historial de compras">${icon('history', 18)}</button>
       <button class="btn small" id="members-btn" aria-label="Miembros">${icon('users', 18)}<span id="members-count">${state.members.length || ''}</span></button>
+      <button class="btn small icon-only" id="more" aria-label="Más opciones" aria-haspopup="menu">${icon('more', 20)}</button>
     </header>
 
     <div id="shoppers" class="shoppers" hidden></div>
-
-    <div class="group-actions">
-      <button class="btn small" id="shop-mode">${icon('cart', 16)} Modo súper</button>
-      <button class="btn small" id="favs">${icon('star', 16)} Favoritos</button>
-      <button class="btn small" id="templates">${icon('list', 16)} Listas</button>
-      <button class="btn small" id="sort-cats">${icon('sort', 16)} Ordenar</button>
-      <button class="btn small" id="share-wa">${icon('send', 16)} WhatsApp</button>
-    </div>
 
     <form id="add-form" class="card add">
       <div class="name-row">
@@ -808,7 +801,13 @@ function renderGroup() {
         ${qtyFields({ unit: defaultUnit(lastCat) })}
         <select name="category" aria-label="Categoría">${categoryOptions(lastCat)}</select>
       </div>
+      <div class="add-extras">
+        <button type="button" class="link" id="favs">${icon('star', 16)} Favoritos</button>
+        <button type="button" class="link" id="templates">${icon('list', 16)} Listas</button>
+      </div>
     </form>
+
+    <button class="btn shop-btn" id="shop-mode">${icon('cart', 18)} Modo súper</button>
 
     <div id="predict" class="predict" hidden></div>
 
@@ -826,12 +825,14 @@ function renderGroup() {
   document.getElementById('members-btn').onclick = openMembers;
   document.getElementById('leave').onclick = leaveGroup;
   document.getElementById('shop-mode').onclick = () => setShopMode(!state.shopMode);
-  document.getElementById('share-wa').onclick = shareWhatsApp;
-  document.getElementById('sort-cats').onclick = openSortDialog;
+  document.getElementById('more').onclick = (e) => openMenu(e.currentTarget, [
+    ['history', 'Historial', renderPurchases],
+    ['sort', 'Ordenar', openSortDialog],
+    ['send', 'Mandar por WhatsApp', shareWhatsApp],
+  ]);
   document.getElementById('favs').onclick = openFavorites;
   document.getElementById('templates').onclick = openTemplates;
   document.getElementById('predict').onclick = onPredictClick;
-  document.getElementById('history').onclick = renderPurchases;
   document.getElementById('rename')?.addEventListener('click', renameGroup);
   document.getElementById('mic')?.addEventListener('click', toggleVoice);
 
@@ -1073,7 +1074,7 @@ function setShopMode(on) {
   if (changed) trackPresence(); // avisa a la familia que está (o ya no está) en el súper
   const btn = document.getElementById('shop-mode');
   if (btn) {
-    btn.innerHTML = on ? `${icon('check', 16)} Salir del modo súper` : `${icon('cart', 16)} Modo súper`;
+    btn.innerHTML = on ? `${icon('check', 18)} Salir del modo súper` : `${icon('cart', 18)} Modo súper`;
     btn.classList.toggle('primary', on);
   }
   if (on) toast('Modo súper: la pantalla no se va a apagar');
@@ -1164,6 +1165,50 @@ function openSortDialog() {
     toast('Orden guardado');
   };
   document.body.append(wrap);
+}
+
+// ───────────── Menú desplegable (botón ⋯) ─────────────
+// opciones: [ícono, texto, función]
+function openMenu(anchor, options) {
+  // Si ya estaba abierto, tocar ⋯ de nuevo solo lo cierra (el toque ya lo cerró en "outside")
+  if (anchor.dataset.justClosed) return delete anchor.dataset.justClosed;
+  document.querySelector('.menu-pop')?.remove();
+  const menu = document.createElement('div');
+  menu.className = 'menu-pop';
+  menu.setAttribute('role', 'menu');
+  menu.innerHTML = options.map(([ic, label], i) => `<button type="button" role="menuitem" data-opt="${i}">${icon(ic, 18)}<span>${label}</span></button>`).join('');
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect();
+  menu.style.top = `${r.bottom + 6}px`;
+  menu.style.right = `${Math.max(8, innerWidth - r.right)}px`;
+  const close = () => {
+    menu.remove();
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('keydown', onKey);
+    removeEventListener('scroll', close);
+  };
+  const outside = (e) => {
+    if (!menu.contains(e.target)) {
+      if (anchor.contains(e.target)) {
+        anchor.dataset.justClosed = '1';
+        setTimeout(() => delete anchor.dataset.justClosed, 600);
+      }
+      close();
+    }
+  };
+  const onKey = (e) => e.key === 'Escape' && close();
+  setTimeout(() => {
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', onKey);
+    addEventListener('scroll', close, { once: true });
+  });
+  menu.onclick = (e) => {
+    const i = e.target.closest('[data-opt]')?.dataset.opt;
+    if (i == null) return;
+    close();
+    options[i][2]();
+  };
+  menu.querySelector('button')?.focus({ preventScroll: true });
 }
 
 // ───────────── Compartir por WhatsApp ─────────────
