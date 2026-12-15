@@ -107,7 +107,7 @@ const allCats = () => [
 const isCategory = (name) => allCats().some((c) => c.name === name);
 const catIcon = (name, size = 16) => icon(allCats().find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 48;
+const APP_VERSION = 49;
 
 const categoryOf = (item) => (isCategory(item.category) ? item.category : 'Otros');
 
@@ -2861,11 +2861,14 @@ const tabs = document.getElementById('tabs');
 
 function renderTabs() {
   tabs.hidden = !state.session;
+  document.body.dataset.tab = state.tab; // en la compu el mapa usa más ancho
+  // Los textos (<em>) y el logo solo se ven en la compu, donde las pestañas van en una barra a la izquierda
   tabs.innerHTML = `
-    <button class="${state.tab === 'list' ? 'active' : ''}" data-tab="list" aria-label="Lista de compras"><span>${icon('cart', 24)}</span></button>
-    <button class="${state.tab === 'map' ? 'active' : ''}" data-tab="map" aria-label="Mapa de comercios"><span>${icon('map', 24)}</span></button>
-    <button class="${state.tab === 'promos' ? 'active' : ''}" data-tab="promos" aria-label="Promos y descuentos"><span>${icon('tag', 24)}</span>${expiringPromos().length ? '<i class="dot"></i>' : ''}</button>
-    <button class="${state.tab === 'settings' ? 'active' : ''}" data-tab="settings" aria-label="Ajustes"><span>${icon('settings', 24)}</span></button>`;
+    <div class="tabs-brand"><img src="icon.svg" alt=""> Lista del súper</div>
+    <button class="${state.tab === 'list' ? 'active' : ''}" data-tab="list" aria-label="Lista de compras"><span>${icon('cart', 24)}</span><em>Listas</em></button>
+    <button class="${state.tab === 'map' ? 'active' : ''}" data-tab="map" aria-label="Mapa de comercios"><span>${icon('map', 24)}</span><em>Mapa</em></button>
+    <button class="${state.tab === 'promos' ? 'active' : ''}" data-tab="promos" aria-label="Promos y descuentos"><span>${icon('tag', 24)}</span><em>Promos</em>${expiringPromos().length ? '<i class="dot"></i>' : ''}</button>
+    <button class="${state.tab === 'settings' ? 'active' : ''}" data-tab="settings" aria-label="Ajustes"><span>${icon('settings', 24)}</span><em>Ajustes</em></button>`;
 }
 
 // ───────────── Ajustes ─────────────
@@ -3257,6 +3260,15 @@ function goToTab(tab) {
   if (state.group) openGroup(state.group.id);
   else renderGroups();
 }
+
+// Con teclado: si en la lista se empieza a escribir sin estar en ningún casillero, va directo a "¿Qué hay que comprar?"
+document.addEventListener('keydown', (e) => {
+  if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('.sheet-backdrop, .photo-view, .menu-pop')) return;
+  const input = document.querySelector('#add-form [name=name]');
+  if (!input || state.shopMode || state.tab !== 'list') return;
+  input.focus(); // la letra cae en el casillero
+});
 
 tabs.onclick = (e) => {
   const tab = e.target.closest('[data-tab]')?.dataset.tab;
