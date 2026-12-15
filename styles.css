@@ -882,3 +882,12 @@ select.unit, .add select.unit { padding-right: 20px; }
 .icon-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
 .icon-opt { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 0; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
 .icon-opt.active { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
+
+/* "No había" */
+.na-btn { flex: none; font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--muted); background: none; border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; min-height: 40px; cursor: pointer; white-space: nowrap; }
+.na-btn:active { background: var(--bg); }
+.meta.na { color: #b45309; font-weight: 600; }
+:root[data-theme="dark"] .meta.na { color: #f59e0b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .meta.na { color: #f59e0b; } }
+.cat.missing ul { opacity: 0.75; }
+.cat.missing h3 .ic { color: #b45309; }
