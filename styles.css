@@ -875,3 +875,10 @@ select.unit, .add select.unit { padding-right: 20px; }
 .price-row > input { flex: 1 1 0; }
 .price-row > .photo-field { flex: 1 1 0; min-width: 0; gap: 8px; }
 .photo-field .thumb { width: 44px; height: 44px; }
+
+/* Categorías propias */
+.pick-new { border-style: dashed !important; }
+.pick-new .ic { color: var(--accent); }
+.icon-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.icon-opt { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: 0; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.icon-opt.active { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
