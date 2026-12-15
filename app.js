@@ -107,7 +107,7 @@ const allCats = () => [
 const isCategory = (name) => allCats().some((c) => c.name === name);
 const catIcon = (name, size = 16) => icon(allCats().find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 47;
+const APP_VERSION = 48;
 
 const categoryOf = (item) => (isCategory(item.category) ? item.category : 'Otros');
 
@@ -1006,7 +1006,11 @@ function renderGroup() {
   };
   document.getElementById('members-btn').onclick = openMembers;
   document.getElementById('leave').onclick = leaveGroup;
-  document.getElementById('shop-mode').onclick = () => setShopMode(!state.shopMode);
+  document.getElementById('shop-mode').onclick = () => {
+    const leaving = state.shopMode;
+    setShopMode(!state.shopMode);
+    if (leaving) suggestOrder();
+  };
   document.getElementById('more').onclick = (e) => openMenu(e.currentTarget, [
     ['history', 'Historial', renderPurchases],
     ['sort', 'Ordenar', openSortDialog],
@@ -1067,6 +1071,7 @@ function renderGroup() {
     if (action === 'delete') deleteItem(id);
     if (action === 'edit') editItem(id);
     if (action === 'price') askPrice(id);
+    if (action === 'na') markMissing(id);
     if (action === 'photo') showPhoto(state.items.find((i) => i.id === id)?.photo);
   };
 }
@@ -1257,6 +1262,7 @@ function setShopMode(on) {
   keepScreenOn(on);
   if (changed) trackPresence(); // avisa a la familia que está (o ya no está) en el súper
   if (changed && on) notifyShopping(); // y les manda un aviso al celular
+  if (changed) finishWalk(); // guarda el recorrido de la compra anterior / de esta
   if (changed) renderList(); // en modo súper aparece el "+ $" de lo tachado
   const btn = document.getElementById('shop-mode');
   if (btn) {
@@ -2165,7 +2171,9 @@ function renderList() {
     return;
   }
 
-  const pending = items.filter((i) => !i.checked);
+  // En modo súper, lo que recién no había baja a su propia sección para no estorbar
+  const missing = state.shopMode ? items.filter((i) => !i.checked && naFresh(i)) : [];
+  const pending = items.filter((i) => !i.checked && !missing.includes(i));
   const done = items
     .filter((i) => i.checked)
     .sort((a, b) => (b.checked_at || '').localeCompare(a.checked_at || ''));
@@ -2199,6 +2207,11 @@ function renderList() {
         <ul>${c.items.map(itemRow).join('')}</ul>
       </section>`).join('')}
     ${pending.length ? '' : `<div class="empty">${icon('checkCircle', 18)} ¡Está todo comprado!</div>`}
+    ${missing.length && showAll ? `
+      <section class="cat missing">
+        <h3>${icon('x', 15)} No había <span class="count">${missing.length}</span></h3>
+        <ul>${missing.map(itemRow).join('')}</ul>
+      </section>` : ''}
     ${done.length && showAll ? `
       <section class="cat bought">
         <h3>Comprados <span class="count">${done.length}</span>${spent ? `<span class="spent">${fmtMoney(spent)}</span>` : ''}<button class="link" id="clear-done">Borrar comprados</button></h3>
@@ -2207,6 +2220,78 @@ function renderList() {
   fillPhotos(el);
 }
 const MINE = 'Para mí';
+
+// ───────────── "No había" ─────────────
+// Se marca en el súper y queda en la lista para la próxima. "Recién" = en las últimas 12 horas.
+const naFresh = (i) => !!i.unavailable_at && Date.now() - new Date(i.unavailable_at).getTime() < 12 * 3600000;
+function markMissing(id) {
+  const item = state.items.find((i) => i.id === id);
+  if (!item) return;
+  const unavailable_at = naFresh(item) ? null : new Date().toISOString();
+  item.unavailable_at = unavailable_at;
+  renderList();
+  queue({ op: 'update', id, changes: { unavailable_at }, local: { unavailable_at } });
+  navigator.vibrate?.(8);
+}
+
+// ───────────── El orden del súper se aprende solo ─────────────
+// En modo súper se anota en qué orden se van tachando las categorías. Con 2 compras o más, si el
+// recorrido no coincide con el orden de la lista, se ofrece acomodarla. Queda guardado en este celular.
+// Se va guardando mientras se compra: si cierran la app en el súper, cuenta igual la próxima vez
+let walk = cacheGet('walkCur'); // { gid, cats: [...] }
+function recordWalk(cat) {
+  const gid = state.group?.id;
+  if (!walk || walk.gid !== gid) {
+    finishWalk();
+    walk = { gid, cats: [] };
+  }
+  if (!walk.cats.includes(cat)) walk.cats.push(cat);
+  cacheSet('walkCur', walk);
+}
+function finishWalk() {
+  const w = walk;
+  walk = null;
+  store.set('c:walkCur', null);
+  if (!w || w.cats.length < 3) return;
+  const sessions = [...(cacheGet(`walks:${w.gid}`) || []), w.cats].slice(-6);
+  cacheSet(`walks:${w.gid}`, sessions);
+}
+// Las categorías recorridas se ordenan por su posición promedio; las demás quedan donde estaban
+function learnedOrder(sessions, current) {
+  const sum = {};
+  const n = {};
+  for (const s of sessions) s.forEach((c, i) => {
+    sum[c] = (sum[c] || 0) + i / Math.max(1, s.length - 1);
+    n[c] = (n[c] || 0) + 1;
+  });
+  const seen = current.filter((c) => n[c]).sort((a, b) => sum[a] / n[a] - sum[b] / n[b]);
+  let k = 0;
+  return current.map((c) => (n[c] ? seen[k++] : c));
+}
+async function suggestOrder() {
+  const g = state.group;
+  if (!g) return;
+  const sessions = cacheGet(`walks:${g.id}`) || [];
+  if (sessions.length < 2) return;
+  const current = orderedCategories().map((c) => c.name);
+  const learned = learnedOrder(sessions, current);
+  const sig = learned.join('|');
+  if (sig === current.join('|') || store.get(`walkAsked:${g.id}`) === sig) return;
+  store.set(`walkAsked:${g.id}`, sig);
+  const walked = learned.filter((c) => sessions.some((s) => s.includes(c)));
+  const ok = await sheet({
+    title: '¿Ordeno la lista como recorrés el súper?',
+    message: walked.join(' → '),
+    confirmText: 'Ordenar',
+    cancelText: 'No, gracias',
+  });
+  if (!ok) return;
+  const { error } = await sb.rpc('set_category_order', { p_group: g.id, p_order: learned });
+  if (error) return fail(isNetworkError(error) ? offlineError : error);
+  g.category_order = learned;
+  renderList();
+  toast('Listo: la lista sigue tu recorrido');
+}
 
 // ───────────── Precio ─────────────
 const fmtMoney = (n) => `$ ${Number(n).toLocaleString('es-AR', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
@@ -2319,7 +2404,10 @@ function itemRow(i) {
   const who = nameOf(i.checked ? i.checked_by : i.added_by);
   // Si alguien dijo "lo compro yo", eso le gana a quién lo agregó
   const buyer = !i.checked && i.assigned_to ? i.assigned_to : null;
-  const meta = state.members.length < 2
+  const na = !i.checked && i.unavailable_at;
+  const meta = na
+    ? `<span class="meta na">No había ${esc(daysAgoText(i.unavailable_at))}</span>`
+    : state.members.length < 2
     ? ''
     : buyer
       ? `<span class="meta who assigned ${buyer === uid() ? 'mine' : ''}">${icon('user', 12)} ${esc(buyer === uid() ? 'Lo comprás vos' : `Lo compra ${nameOf(buyer)}`)}</span>`
@@ -2342,6 +2430,7 @@ function itemRow(i) {
           ${meta}
         </div>
         ${photo}${price}
+        ${state.shopMode && !i.checked ? `<button class="na-btn" data-action="na">${naFresh(i) ? 'Deshacer' : 'No hay'}</button>` : ''}
         <button class="del note-btn" data-action="edit" aria-label="Editar">${icon('note', 18)}</button>
         <button class="del" data-action="delete" aria-label="Borrar">${icon('x', 18)}</button>
       </div>
@@ -2692,13 +2781,15 @@ async function toggleItem(id) {
   const item = state.items.find((i) => i.id === id);
   if (!item) return;
   const checked = !item.checked;
-  const local = { checked, checked_by: checked ? uid() : null, checked_at: checked ? new Date().toISOString() : null };
+  // Al comprarlo se borra el "No había" (la base hace lo mismo)
+  const local = { checked, checked_by: checked ? uid() : null, checked_at: checked ? new Date().toISOString() : null, ...(checked ? { unavailable_at: null } : {}) };
   Object.assign(item, local);
+  if (checked && state.shopMode) recordWalk(categoryOf(item));
   renderList();
   queue({ op: 'update', id, changes: { checked }, local });
-  // Si con esto se tachó lo último de la lista (y eran 2 o más cosas): festejo
+  // Si con esto se tachó lo último de la lista (y eran 2 o más cosas): festejo. Lo que no había no cuenta.
   const items = visibleItems();
-  if (checked && items.length >= 2 && items.every((i) => i.checked) && pref('celebrate')) celebrate();
+  if (checked && items.length >= 2 && items.every((i) => i.checked || (state.shopMode && naFresh(i))) && pref('celebrate')) celebrate();
 }
 
 // Se oculta enseguida y se borra a los 5 segundos, salvo que toquen "Deshacer"
