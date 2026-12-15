@@ -84,7 +84,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 45;
+const APP_VERSION = 46;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -1232,7 +1232,7 @@ function setShopMode(on) {
     btn.innerHTML = on ? `${icon('check', 18)} Salir del modo súper` : `${icon('cart', 18)} Modo súper`;
     btn.classList.toggle('primary', on);
   }
-  if (on) toast('Modo súper: la pantalla no se va a apagar');
+  if (on && changed) toast(pref('screenOn') ? 'Modo súper: la pantalla no se va a apagar' : 'Modo súper');
 }
 
 // ───────────── Orden del súper (arrastrar como en una playlist) ─────────────
