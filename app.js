@@ -39,6 +39,8 @@ const ICON_PATHS = {
   chevron: '<path d="m9 5 7 7-7 7"/>',
   logout: '<path d="M14 4H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h8"/><path d="M10 12h11M17 8l4 4-4 4"/>',
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  list: '<rect x="4" y="4" width="16" height="17" rx="2"/><path d="M9 2.5h6v3H9zM8 11h8M8 15.5h5"/>',
+  text: '<path d="M3 19 8.5 5 14 19M5 14h7"/><path d="M15.5 19 18.5 11.5 21.5 19M16.6 16.5h3.8"/>',
   // Categorías
   leaf: '<path d="M5 19C5 11 10 5 20 4c-1 10-7 15-15 15z"/><path d="M5 19l8-8"/>',
   meat: '<path d="M15 4c3.5.5 6 3.5 5 8-1 5-6 8-11 8-3 0-5-1.5-5-4 0-3 3-4 4-6.5S9 5 11 4.3 13.5 3.8 15 4z"/><circle cx="14.5" cy="10" r="2.2"/>',
@@ -78,7 +80,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 40;
+const APP_VERSION = 41;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -325,6 +327,15 @@ function setTheme(theme) {
   applyTheme(theme);
   document.querySelectorAll('[data-theme-opt]').forEach((b) => b.classList.toggle('active', b.dataset.themeOpt === theme));
 }
+
+// ───────────── Tamaño de letra ─────────────
+const FONT_SIZES = [['small', 'Chica', 13], ['normal', 'Normal', 16], ['large', 'Grande', 20]];
+const currentFont = () => store.get('fontSize') || 'normal';
+function applyFont(size) {
+  if (size === 'normal') delete document.documentElement.dataset.font;
+  else document.documentElement.dataset.font = size;
+}
+applyFont(currentFont());
 
 const ERRORS = {
   'Invalid login credentials': 'Email o contraseña incorrectos',
@@ -713,6 +724,7 @@ async function loadItems() {
 async function loadMembers() {
   const gid = state.group?.id;
   if (!gid) return;
+  const labelsReq = sb.from('member_labels').select('member, label');
   const { data, error } = await sb
     .from('group_members')
     .select('user_id, role, nickname, profiles(display_name)')
@@ -725,7 +737,15 @@ async function loadMembers() {
     await loadGroups();
     return renderGroups();
   }
-  state.members = data.map((m) => ({ id: m.user_id, role: m.role, name: m.nickname || m.profiles?.display_name || '?' }));
+  // Etiquetas que puse yo ("Mamá"): le ganan al nombre que eligió cada uno
+  const { data: labels, error: labelsError } = await labelsReq;
+  if (state.group?.id !== gid) return;
+  if (!labelsError) cacheSet('labels', Object.fromEntries(labels.map((l) => [l.member, l.label])));
+  const mine = cacheGet('labels') || {};
+  state.members = data.map((m) => {
+    const own = m.nickname || m.profiles?.display_name || '?';
+    return { id: m.user_id, role: m.role, own, name: (m.user_id !== uid() && mine[m.user_id]) || own };
+  });
   cacheSet(`members:${gid}`, state.members);
   renderMembers();
   renderList();
@@ -770,6 +790,7 @@ function renderGroup() {
     <div class="group-actions">
       <button class="btn small" id="shop-mode">${icon('cart', 16)} Modo súper</button>
       <button class="btn small" id="favs">${icon('star', 16)} Favoritos</button>
+      <button class="btn small" id="templates">${icon('list', 16)} Listas</button>
       <button class="btn small" id="sort-cats">${icon('sort', 16)} Ordenar</button>
       <button class="btn small" id="share-wa">${icon('send', 16)} WhatsApp</button>
     </div>
@@ -808,6 +829,7 @@ function renderGroup() {
   document.getElementById('share-wa').onclick = shareWhatsApp;
   document.getElementById('sort-cats').onclick = openSortDialog;
   document.getElementById('favs').onclick = openFavorites;
+  document.getElementById('templates').onclick = openTemplates;
   document.getElementById('predict').onclick = onPredictClick;
   document.getElementById('history').onclick = renderPurchases;
   document.getElementById('rename')?.addEventListener('click', renameGroup);
@@ -1174,9 +1196,10 @@ function openMembers() {
       <span class="avatar">${esc((m.name || '?').trim().charAt(0).toUpperCase())}</span>
       <span class="grow">
         <span class="name">${esc(m.id === uid() ? `${m.name} (vos)` : m.name)}</span>
+        ${m.own && m.own !== m.name ? `<span class="meta">${esc(m.own)}</span>` : ''}
         ${m.role === 'owner' ? `<span class="meta">${icon('star', 12)} Creó la lista</span>` : ''}
       </span>
-      ${m.id === uid() ? '<button type="button" class="link" data-nick>Cambiar nombre</button>' : ''}
+      <button type="button" class="del note-btn" data-label="${m.id}" aria-label="Cambiar nombre de ${esc(m.name)}">${icon('note', 18)}</button>
       ${isOwner && m.id !== uid() ? `<button type="button" class="link danger" data-member="${m.id}">Sacar</button>` : ''}
     </li>`).join('');
   const { form, close } = openDialog('Miembros', `
@@ -1189,9 +1212,11 @@ function openMembers() {
     </div>`);
   form.classList.add('members-sheet');
   form.onclick = async (e) => {
-    if (e.target.closest('[data-nick]')) {
+    const who = e.target.closest('[data-label]')?.dataset.label;
+    if (who) {
       close();
-      if (await editNickname(g)) await loadMembers();
+      if (who === uid() ? await editNickname(g) : await editLabel(who)) await loadMembers();
+      if (state.group === g) openMembers();
       return;
     }
     const id = e.target.closest('[data-member]')?.dataset.member;
@@ -1203,6 +1228,191 @@ function openMembers() {
     e.preventDefault();
     close();
     invite();
+  };
+}
+
+// ───────────── Listas armadas ─────────────
+// "Asado", "Limpieza del mes": se arman una vez y se cargan todas juntas. Las comparte todo el grupo.
+async function loadTemplates(gid) {
+  const { data, error } = await sb.from('list_templates').select('*').eq('group_id', gid).order('name');
+  if (error) {
+    if (!isNetworkError(error)) fail(error);
+    return cacheGet(`templates:${gid}`) || [];
+  }
+  cacheSet(`templates:${gid}`, data);
+  return data;
+}
+
+const knownCategory = (c) => (CATEGORIES.some((x) => x.name === c) ? c : 'Otros');
+
+async function openTemplates() {
+  const gid = state.group?.id;
+  if (!gid) return;
+  const list = await loadTemplates(gid);
+  if (state.group?.id !== gid) return;
+  const rows = list.map((t) => `
+    <li><button type="button" class="set-row" data-template="${t.id}">
+      ${icon('list', 20)}<span class="set-label">${esc(t.name)}</span><span class="set-value">${t.items.length}</span>${icon('chevron', 16)}
+    </button></li>`).join('');
+  const { form, close } = openDialog('Listas armadas', `
+    <h2>Listas armadas</h2>
+    ${list.length ? `<ul class="fav-list">${rows}</ul>` : '<p class="muted">Armá una vez lo que siempre comprás junto, como "Asado", y cargalo con un toque.</p>'}
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Cerrar</button>
+      <button class="btn primary">${icon('plus', 16)} Nueva</button>
+    </div>`);
+  form.classList.add('fav-sheet');
+  form.onclick = (e) => {
+    const t = list.find((x) => x.id === e.target.closest('[data-template]')?.dataset.template);
+    if (!t) return;
+    close();
+    openTemplate(t);
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    close();
+    editTemplate(null);
+  };
+}
+
+// Ver una lista armada: viene todo tildado, se destilda lo que no hace falta
+function openTemplate(t) {
+  const rows = t.items.map((it, i) => {
+    const inList = isPending(it.name);
+    return `
+      <li><label class="fav-row ${inList ? 'disabled' : ''}">
+        <input type="checkbox" name="pick" value="${i}" ${inList ? 'disabled' : 'checked'}>
+        ${catIcon(knownCategory(it.category), 18)}
+        <span class="grow">${esc(it.name)}${inList ? ' <span class="muted">· ya está</span>' : ''}</span>
+        ${it.quantity ? `<span class="muted">${esc(it.quantity)}</span>` : ''}
+      </label></li>`;
+  }).join('');
+  const { form, close } = openDialog(t.name, `
+    <div class="edit-head"><h2>${esc(t.name)}</h2><button type="button" class="del note-btn" data-edit aria-label="Editar">${icon('note', 18)}</button></div>
+    <ul class="fav-list">${rows}</ul>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Cancelar</button>
+      <button class="btn primary">Agregar</button>
+    </div>`);
+  form.classList.add('fav-sheet');
+  const btn = form.querySelector('.btn.primary');
+  const picked = () => [...form.querySelectorAll('input[name=pick]:checked')].map((x) => t.items[x.value]);
+  const update = () => {
+    const n = picked().length;
+    btn.disabled = !n;
+    btn.textContent = n ? `Agregar ${n}` : 'Agregar';
+  };
+  form.onchange = update;
+  update();
+  form.querySelector('[data-edit]').onclick = () => {
+    close();
+    editTemplate(t);
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const list = picked();
+    close();
+    list.forEach((it) => insertItem({ name: it.name, quantity: it.quantity, category: knownCategory(it.category) }));
+    if (list.length) toast(`Agregaste ${list.length} producto${list.length === 1 ? '' : 's'}`);
+  };
+}
+
+// Crear o editar una lista armada
+function editTemplate(t) {
+  const gid = state.group.id;
+  const draft = t ? t.items.map((it) => ({ ...it })) : [];
+  const pending = visibleItems().filter((i) => !i.checked);
+  const { form, close } = openDialog(t ? 'Editar lista armada' : 'Nueva lista armada', `
+    <div class="edit-head"><h2>${t ? 'Editar lista armada' : 'Nueva lista armada'}</h2>${t ? `<button type="button" class="del" data-remove aria-label="Borrar lista armada">${icon('trash', 18)}</button>` : ''}</div>
+    <input name="title" maxlength="40" autocomplete="off" placeholder="Nombre. Ej: Asado" value="${esc(t?.name || '')}" aria-label="Nombre">
+    <div class="row">
+      <input name="product" maxlength="300" autocomplete="off" placeholder="Producto. Ej: chorizo 1 kg" aria-label="Producto" enterkeyhint="done">
+      <button type="button" class="btn" data-add aria-label="Agregar producto">${icon('plus', 20)}</button>
+    </div>
+    ${!t && pending.length ? `<button type="button" class="link" data-copy>Copiar lo que hay en la lista (${pending.length})</button>` : ''}
+    <ul class="fav-list" id="draft"></ul>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Cancelar</button>
+      <button class="btn primary">Guardar</button>
+    </div>`);
+  form.classList.add('fav-sheet');
+  const els = form.elements;
+  const ul = form.querySelector('#draft');
+  const has = (name) => draft.some((x) => normalize(x.name) === normalize(name));
+  const draw = () => {
+    ul.hidden = !draft.length;
+    ul.innerHTML = draft.map((it, i) => `
+      <li class="draft-row">
+        <span class="grow">${esc(it.name)}${it.quantity ? ` <span class="muted">${esc(it.quantity)}</span>` : ''}</span>
+        <select data-cat="${i}" aria-label="Categoría">${categoryOptions(knownCategory(it.category))}</select>
+        <button type="button" class="del" data-del="${i}" aria-label="Quitar ${esc(it.name)}">${icon('x', 16)}</button>
+      </li>`).join('');
+  };
+  const addTyped = () => {
+    for (const it of parseListText(els.product.value)) {
+      if (has(it.name) || draft.length >= 100) continue;
+      const h = state.history.find((x) => normalize(x.name) === normalize(it.name));
+      draft.push({ name: h?.name ?? it.name, quantity: it.quantity || null, category: h?.category || it.cat || store.get('lastCategory') || 'Almacén' });
+    }
+    els.product.value = '';
+    draw();
+    ul.lastElementChild?.scrollIntoView({ block: 'nearest' });
+  };
+  draw();
+
+  form.querySelector('[data-add]').onclick = () => {
+    addTyped();
+    els.product.focus();
+  };
+  els.product.onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    addTyped();
+  };
+  form.addEventListener('change', (e) => {
+    const i = e.target.dataset?.cat;
+    if (i != null) draft[i].category = e.target.value;
+  });
+  ul.onclick = (e) => {
+    const i = e.target.closest('[data-del]')?.dataset.del;
+    if (i == null) return;
+    draft.splice(Number(i), 1);
+    draw();
+  };
+  form.querySelector('[data-copy]')?.addEventListener('click', (e) => {
+    for (const p of pending) if (!has(p.name) && draft.length < 100) draft.push({ name: p.name, quantity: p.quantity || null, category: categoryOf(p) });
+    e.currentTarget.remove();
+    draw();
+  });
+  form.querySelector('[data-remove]')?.addEventListener('click', async () => {
+    if (!(await sheet({ title: `¿Borrar "${t.name}"?`, confirmText: 'Borrar', danger: true }))) return;
+    const { error } = await sb.from('list_templates').delete().eq('id', t.id);
+    if (error) return fail(isNetworkError(error) ? offlineError : error);
+    close();
+    openTemplates();
+  });
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (els.product.value.trim()) addTyped(); // lo que quedó escrito sin tocar el +
+    const name = els.title.value.trim();
+    if (!name) {
+      toast('Ponele un nombre');
+      return els.title.focus();
+    }
+    if (!draft.length) {
+      toast('Agregá al menos un producto');
+      return els.product.focus();
+    }
+    const btn = form.querySelector('.btn.primary');
+    btn.disabled = true;
+    const { error } = t
+      ? await sb.from('list_templates').update({ name, items: draft }).eq('id', t.id)
+      : await sb.from('list_templates').insert({ group_id: gid, name, items: draft });
+    btn.disabled = false;
+    if (error) return fail(isNetworkError(error) ? offlineError : error);
+    close();
+    toast('Lista guardada');
+    if (state.group?.id === gid) openTemplates();
   };
 }
 
@@ -1651,6 +1861,30 @@ async function renameGroup() {
   toast('Nombre cambiado');
 }
 
+// Cómo le digo yo a otra persona. Solo lo ve quien lo pone. Devuelve true si cambió.
+async function editLabel(memberId) {
+  const m = state.members.find((x) => x.id === memberId);
+  if (!m) return false;
+  const old = cacheGet('labels')?.[memberId] || '';
+  const value = await sheet({
+    title: `¿Cómo le decís a ${m.own || m.name}?`,
+    input: { value: old, placeholder: 'Ej: Mamá', maxlength: 40 },
+    confirmText: 'Guardar',
+    extra: old ? { label: 'Quitar', value: '' } : undefined,
+  });
+  if (value == null) return false;
+  const label = value.trim();
+  if (label === old) return false;
+  const { error } = label
+    ? await sb.from('member_labels').upsert({ owner: uid(), member: memberId, label })
+    : await sb.from('member_labels').delete().eq('owner', uid()).eq('member', memberId);
+  if (error) {
+    fail(isNetworkError(error) ? offlineError : error);
+    return false;
+  }
+  return true;
+}
+
 async function removeMember(memberId) {
   const m = state.members.find((x) => x.id === memberId);
   if (!m) return;
@@ -1706,7 +1940,11 @@ function renderList() {
 }
 
 function itemRow(i) {
-  const meta = i.checked ? `comprado por ${esc(nameOf(i.checked_by))}` : `agregado por ${esc(nameOf(i.added_by))}`;
+  // Quién lo agregó (o quién lo compró, si está tachado). Si la lista es de una sola persona, no hace falta.
+  const who = nameOf(i.checked ? i.checked_by : i.added_by);
+  const meta = state.members.length > 1
+    ? `<span class="meta who" aria-label="${i.checked ? 'Comprado' : 'Agregado'} por ${esc(who)}">${esc(who.charAt(0).toUpperCase() + who.slice(1))}</span>`
+    : '';
   // Detrás de cada producto: verde con tilde (deslizar a la derecha) y rojo con tacho (a la izquierda)
   return `
     <li class="swipe-row">
@@ -1717,7 +1955,7 @@ function itemRow(i) {
         <div class="info" data-action="toggle">
           <span class="name">${esc(i.name)}${i.quantity ? ` <span class="qty-tag">${esc(i.quantity)}</span>` : ''}</span>
           ${i.note ? `<span class="note">${icon('note', 13)} ${esc(i.note)}</span>` : ''}
-          <span class="meta">${meta}</span>
+          ${meta}
         </div>
         <button class="del note-btn" data-action="edit" aria-label="Editar">${icon('note', 18)}</button>
         <button class="del" data-action="delete" aria-label="Borrar">${icon('x', 18)}</button>
@@ -1821,7 +2059,7 @@ function openDialog(label, inner) {
   wrap.className = 'sheet-backdrop';
   wrap.innerHTML = `<form class="sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}">${inner}</form>`;
   const onKey = (e) => {
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape' && [...document.querySelectorAll('.sheet-backdrop')].at(-1) === wrap) close();
   };
   function close() {
     document.removeEventListener('keydown', onKey);
@@ -1836,6 +2074,46 @@ function openDialog(label, inner) {
   document.body.append(wrap);
   return { wrap, form: wrap.querySelector('form'), close };
 }
+
+// ───────────── Menú propio en lugar del menú del celular ─────────────
+// Los <select> siguen existiendo (guardan el valor), pero no reciben el toque (pointer-events: none en el CSS):
+// el toque le llega al elemento que los contiene y acá se abre una ventana de la app con las opciones.
+function openPicker(select) {
+  document.activeElement?.blur?.();
+  const title = select.getAttribute('aria-label') || select.closest('label')?.firstChild?.textContent?.trim() || 'Elegir';
+  const options = [...select.options].map((o, i) => {
+    const cat = CATEGORIES.some((c) => c.name === o.value);
+    return `<button type="button" class="pick ${o.selected ? 'active' : ''}" data-pick="${i}">${cat ? catIcon(o.value, 20) : ''}<span>${esc(cat ? o.value : o.textContent.trim())}</span></button>`;
+  }).join('');
+  const { wrap, form, close } = openDialog(title, `<h2>${esc(title)}</h2><div class="pick-grid">${options}</div>`);
+  form.classList.add('pick-sheet');
+  wrap.querySelector('.pick.active')?.scrollIntoView({ block: 'nearest' });
+  form.onclick = (e) => {
+    const i = e.target.closest('[data-pick]')?.dataset.pick;
+    if (i == null) return;
+    close();
+    if (select.selectedIndex === Number(i)) return;
+    select.selectedIndex = Number(i);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  form.onsubmit = (e) => e.preventDefault();
+}
+document.addEventListener('click', (e) => {
+  if (!(e.target instanceof Element) || !e.detail) return; // solo toques de verdad
+  for (const select of (e.target.closest('form') || e.target).querySelectorAll('select')) {
+    if (select.disabled || !e.target.contains(select)) continue;
+    const r = select.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) continue;
+    e.preventDefault();
+    e.stopPropagation();
+    return openPicker(select);
+  }
+}, true);
+document.addEventListener('keydown', (e) => {
+  if (!(e.target instanceof HTMLSelectElement) || !['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
+  e.preventDefault();
+  openPicker(e.target);
+});
 
 // Editar un producto ya agregado: nombre, cantidad, categoría y nota
 function editItem(id) {
@@ -2055,6 +2333,12 @@ function renderSettings() {
               <button class="${t.key === currentTheme() ? 'active' : ''}" data-theme-opt="${t.key}" aria-label="${t.label}" title="${t.label}">${t.icon}</button>`).join('')}
           </div>
         </div>
+        <div class="set-row">
+          ${icon('text', 20)}<span class="set-label">Tamaño de letra</span>
+          <div class="segmented compact" id="font-picker">
+            ${FONT_SIZES.map(([key, label, px]) => `<button class="${key === currentFont() ? 'active' : ''}" data-font-opt="${key}" aria-label="${label}" style="font-size:${px}px">A</button>`).join('')}
+          </div>
+        </div>
         ${settingLink('radius-pref', 'pin', 'Distancia del mapa', radiusText())}
         ${settingToggle('screenOn', 'phone', 'Pantalla prendida en modo súper')}
         ${settingToggle('predict', 'history', 'Recordarme qué falta')}
@@ -2081,6 +2365,13 @@ function renderSettings() {
   document.getElementById('theme-picker').onclick = (e) => {
     const t = e.target.closest('[data-theme-opt]')?.dataset.themeOpt;
     if (t) setTheme(t);
+  };
+  document.getElementById('font-picker').onclick = (e) => {
+    const size = e.target.closest('[data-font-opt]')?.dataset.fontOpt;
+    if (!size) return;
+    store.set('fontSize', size === 'normal' ? null : size);
+    applyFont(size);
+    document.querySelectorAll('[data-font-opt]').forEach((b) => b.classList.toggle('active', b.dataset.fontOpt === size));
   };
   const radiusRow = document.getElementById('radius-pref');
   radiusRow.onclick = () => openRadiusDialog(() => {
