@@ -41,6 +41,9 @@ const ICON_PATHS = {
   lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   list: '<rect x="4" y="4" width="16" height="17" rx="2"/><path d="M9 2.5h6v3H9zM8 11h8M8 15.5h5"/>',
   text: '<path d="M3 19 8.5 5 14 19M5 14h7"/><path d="M15.5 19 18.5 11.5 21.5 19M16.6 16.5h3.8"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
+  bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21a2 2 0 0 0 4 0"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   more: '<circle cx="12" cy="5" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/>',
   // Categorías
   leaf: '<path d="M5 19C5 11 10 5 20 4c-1 10-7 15-15 15z"/><path d="M5 19l8-8"/>',
@@ -81,7 +84,7 @@ function orderedCategories() {
 }
 const catIcon = (name, size = 16) => icon(CATEGORIES.find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 44;
+const APP_VERSION = 45;
 
 const categoryOf = (item) => (CATEGORIES.some((c) => c.name === item.category) ? item.category : 'Otros');
 
@@ -182,6 +185,7 @@ async function sync() {
     syncing = false;
   }
   renderNet();
+  if (!outbox.length) flushAdds(); // los avisos de "agregó…" salen cuando ya está todo subido
   if (synced && state.group) {
     loadItems();
     loadHistory();
@@ -234,6 +238,130 @@ window.addEventListener('online', () => {
 window.addEventListener('offline', renderNet);
 setInterval(() => outbox.length && sync(), 15000);
 
+// ───────────── Avisos al celular ─────────────
+// Cada celular que los activa queda anotado en push_subs; la función "avisar" de Supabase los manda.
+const VAPID_PUBLIC = 'BFVAyosJC7Bcn1kQBzKhHLs9bMi-6Op7afJ1dFu0uWgIWqZLqZ5FgZGsf0AwhbJQIkGkiWs6w9L29F6cXqoi_o8';
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const pushOn = (k) => store.get(`push:${k}`) === '1' && pushSupported() && Notification.permission === 'granted';
+const b64uBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (s.length % 4)) % 4)), (c) => c.charCodeAt(0));
+
+async function savePushSub() {
+  const shop = pushOn('shop');
+  const adds = pushOn('adds');
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!shop && !adds) {
+    if (sub) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
+    return;
+  }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(VAPID_PUBLIC) });
+  const j = sub.toJSON();
+  const { error } = await sb.from('push_subs').upsert({ endpoint: j.endpoint, user_id: uid(), p256dh: j.keys.p256dh, auth: j.keys.auth, shop, adds });
+  if (error) throw error;
+}
+
+// Al entrar se vuelve a anotar el celular (la suscripción puede cambiar sola)
+function refreshPushSub() {
+  if (pushOn('shop') || pushOn('adds')) savePushSub().catch(() => {});
+}
+
+// Al cerrar sesión, ese celular deja de recibir los avisos de esa cuenta
+async function dropPushSub() {
+  try {
+    const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription();
+    if (sub) {
+      await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
+      await sub.unsubscribe();
+    }
+  } catch {}
+  store.set('push:shop', null);
+  store.set('push:adds', null);
+}
+
+async function togglePush(key, on, el) {
+  if (on) {
+    if (!pushSupported()) {
+      el.checked = false;
+      return toast(isIOS && !isStandalone ? 'Primero instalá la app: Compartir → "Agregar a inicio"' : 'Este celular no permite avisos');
+    }
+    if ((await Notification.requestPermission()) !== 'granted') {
+      el.checked = false;
+      return toast('Los avisos están bloqueados: activalos para esta app en los ajustes del celular');
+    }
+  }
+  store.set(`push:${key}`, on ? '1' : null);
+  try {
+    await savePushSub();
+  } catch (e) {
+    store.set(`push:${key}`, on ? null : '1');
+    el.checked = !on;
+    fail(isNetworkError(e) ? offlineError : e);
+  }
+}
+
+// keepalive: el aviso sale aunque la app se cierre justo después
+function callAvisar(body) {
+  const token = state.session?.access_token;
+  if (!token) return;
+  fetch(`${SUPABASE_URL}/functions/v1/avisar`, {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
+// "Mamá está en el súper": como mucho uno cada media hora por lista
+function notifyShopping() {
+  const gid = state.group?.id;
+  if (!gid || state.members.length < 2) return;
+  const key = `shopNotified:${gid}`;
+  if (Date.now() - Number(store.get(key) || 0) < 30 * 60000) return;
+  store.set(key, String(Date.now()));
+  callAvisar({ group_id: gid, kind: 'shop' });
+}
+
+// "Mamá agregó leche, pan y 2 más": se juntan las cosas y sale un solo aviso a los 20 segundos de la última
+let addBuffer = { gid: null, names: [] };
+function flushAdds() {
+  const { gid, names } = addBuffer;
+  if (!gid || !names.length || !navigator.onLine || netDown || outbox.length) return;
+  addBuffer = { gid: null, names: [] };
+  // Lo que se borró enseguida (un error al escribir) no se avisa
+  const still = state.group?.id === gid ? names.filter((n) => isPending(n)) : names;
+  if (still.length) callAvisar({ group_id: gid, kind: 'add', names: still });
+}
+const flushAddsSoon = debounce(flushAdds, 20000);
+function noteAdded(name) {
+  const gid = state.group?.id;
+  if (!gid || state.members.length < 2) return;
+  if (addBuffer.gid !== gid) {
+    flushAdds();
+    addBuffer = { gid, names: [] };
+  }
+  addBuffer.names.push(name);
+  flushAddsSoon();
+}
+
+// Número en el ícono de la app: lo que falta comprar sumando todas las listas
+function updateBadge() {
+  if (!('setAppBadge' in navigator) || !state.session) return;
+  const cur = state.group?.id;
+  let n = state.groups.reduce((s, g) => s + (g.id === cur ? 0 : g.items?.[0]?.count ?? 0), 0);
+  if (cur) n += visibleItems().filter((i) => !i.checked).length;
+  (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+}
+
+// Tocar un aviso con la app abierta: el service worker pide abrir esa lista
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  const gid = e.data?.openGroup;
+  if (!gid || !state.session || !state.groups.some((g) => g.id === gid)) return;
+  if (state.tab !== 'list') {
+    state.group = state.groups.find((g) => g.id === gid);
+    goToTab('list');
+  } else if (state.group?.id !== gid) openGroup(gid);
+});
+
 // action opcional: { label, onClick } — p. ej. "Deshacer"
 function toast(msg, action) {
   document.querySelectorAll('.toast').forEach((t) => t.remove());
@@ -265,7 +393,7 @@ function sheet({ title, message, input, confirmText = 'Aceptar', cancelText = 'C
       <form class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
         <h2>${esc(title)}</h2>
         ${message ? `<p class="muted">${esc(message)}</p>` : ''}
-        ${input ? `<input name="field" type="${input.type || 'text'}" ${input.minlength ? `minlength="${input.minlength}" required` : ''} maxlength="${input.maxlength || 200}" placeholder="${esc(input.placeholder || '')}" value="${esc(input.value || '')}" ${input.readonly ? 'readonly' : ''} autocomplete="off">` : ''}
+        ${input ? `<input name="field" type="${input.type || 'text'}" ${input.minlength ? `minlength="${input.minlength}" required` : ''} maxlength="${input.maxlength || 200}" ${input.inputmode ? `inputmode="${input.inputmode}"` : ''} placeholder="${esc(input.placeholder || '')}" value="${esc(input.value || '')}" ${input.readonly ? 'readonly' : ''} autocomplete="off">` : ''}
         <div class="sheet-actions">
           ${extra ? `<button type="button" class="btn" data-extra>${esc(extra.label)}</button>` : ''}
           <button type="button" class="btn" data-cancel>${esc(cancelText)}</button>
@@ -372,7 +500,9 @@ const sharedText = ['title', 'text', 'url'].map((k) => urlParams.get(k)).filter(
 const isShare = ['share', 'title', 'text', 'url'].some((k) => urlParams.has(k));
 if (sharedText) store.set('pendingShare', sharedText);
 if (urlParams.get('action')) store.set('pendingAction', urlParams.get('action'));
-if (joinParam || isShare || urlParams.has('action')) history.replaceState(null, '', location.pathname.replace(/index\.html$/, ''));
+// Tocar un aviso abre esa lista
+if (urlParams.get('group')) store.set('lastGroup', urlParams.get('group'));
+if (joinParam || isShare || urlParams.has('action') || urlParams.has('group')) history.replaceState(null, '', location.pathname.replace(/index\.html$/, ''));
 
 let currentUid; // undefined hasta el primer evento, así siempre se renderiza algo
 sb.auth.onAuthStateChange((_event, session) => {
@@ -384,7 +514,7 @@ sb.auth.onAuthStateChange((_event, session) => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
+  if (document.visibilityState !== 'visible') return flushAdds(); // al salir de la app se avisa lo agregado
   checkForUpdate();
   sync();
   if (state.group) {
@@ -506,6 +636,7 @@ async function afterAuth() {
   state.isAdmin = adminError ? cacheGet('isAdmin') === true : admin === true;
   if (!adminError) cacheSet('isAdmin', state.isAdmin);
   sync();
+  refreshPushSub();
   state.promos = null;
   // Al administrador se le marca la pestaña de promos si hay que actualizar alguna
   if (state.isAdmin) loadPromos().then(renderTabs);
@@ -527,6 +658,7 @@ async function afterAuth() {
 }
 
 // ───────────── Login / registro ─────────────
+const GOOGLE_LOGO = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
 function renderAuth() {
   const reg = state.authMode === 'register';
   app.innerHTML = `
@@ -538,6 +670,10 @@ function renderAuth() {
       </div>
       ${store.get('pendingJoin') ? `<div class="notice">Te invitaron a una lista. Entrá o creá una cuenta para unirte.</div>` : ''}
       <form id="auth-form" class="card stack">
+        <div id="google-box" class="stack" ${store.get('googleOn') ? '' : 'hidden'}>
+          <button type="button" class="btn google-btn" id="google">${GOOGLE_LOGO} Entrar con Google</button>
+          <div class="or"><span>o con tu email</span></div>
+        </div>
         ${reg ? `<label>Tu nombre<input name="display_name" required maxlength="40" autocomplete="name" placeholder="Así te van a ver los demás"></label>` : ''}
         <label>Email<input name="email" type="email" required autocomplete="email"></label>
         <label>Contraseña${passInput('password', reg ? 'new-password' : 'current-password')}</label>
@@ -548,6 +684,19 @@ function renderAuth() {
     </div>`;
 
   bindPassToggles(app);
+  // "Entrar con Google" aparece solo si está activado en Supabase
+  fetch(`${SUPABASE_URL}/auth/v1/settings`, { headers: { apikey: SUPABASE_ANON_KEY } })
+    .then((r) => r.json())
+    .then((s) => {
+      store.set('googleOn', s.external?.google ? '1' : null);
+      const box = document.getElementById('google-box');
+      if (box) box.hidden = !s.external?.google;
+    })
+    .catch(() => {});
+  document.getElementById('google').onclick = async () => {
+    const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } });
+    if (error) fail(error);
+  };
   document.getElementById('forgot')?.addEventListener('click', () => openForgot(document.querySelector('#auth-form [name=email]').value.trim()));
   document.getElementById('toggle-auth').onclick = () => {
     state.authMode = reg ? 'login' : 'register';
@@ -602,6 +751,7 @@ function renderGroups() {
   unsubscribe();
   state.group = null;
   store.set('lastGroup', null);
+  updateBadge();
 
   app.innerHTML = `
     <header class="top">
@@ -801,11 +951,12 @@ function renderGroup() {
         ${qtyFields({ unit: defaultUnit(lastCat) })}
         <select name="category" aria-label="Categoría">${categoryOptions(lastCat)}</select>
       </div>
-      <div class="add-extras">
-        <button type="button" class="pill" id="favs">${icon('star', 16)} Favoritos</button>
-        <button type="button" class="pill" id="templates">${icon('list', 16)} Listas</button>
-      </div>
     </form>
+
+    <div class="add-extras">
+      <button type="button" class="pill" id="favs">${icon('star', 16)} Favoritos</button>
+      <button type="button" class="pill" id="templates">${icon('list', 16)} Listas</button>
+    </div>
 
     <button class="btn shop-btn" id="shop-mode">${icon('cart', 18)} Modo súper</button>
 
@@ -884,6 +1035,8 @@ function renderGroup() {
     if (action === 'toggle') toggleItem(id);
     if (action === 'delete') deleteItem(id);
     if (action === 'edit') editItem(id);
+    if (action === 'price') askPrice(id);
+    if (action === 'photo') showPhoto(state.items.find((i) => i.id === id)?.photo);
   };
 }
 
@@ -1072,6 +1225,8 @@ function setShopMode(on) {
   app.classList.toggle('shop-mode', on);
   keepScreenOn(on);
   if (changed) trackPresence(); // avisa a la familia que está (o ya no está) en el súper
+  if (changed && on) notifyShopping(); // y les manda un aviso al celular
+  if (changed) renderList(); // en modo súper aparece el "+ $" de lo tachado
   const btn = document.getElementById('shop-mode');
   if (btn) {
     btn.innerHTML = on ? `${icon('check', 18)} Salir del modo súper` : `${icon('cart', 18)} Modo súper`;
@@ -1717,10 +1872,20 @@ async function renderPurchases() {
       return;
     }
     // Al buscar, arriba: cuándo fue la última vez y cuántas veces se compró
+    const lastPrice = rows.find((p) => p.price != null);
+    // Sin buscar, arriba: cuánto se gastó este mes (de lo que tiene precio anotado)
+    const now = new Date();
+    const month = rows.filter((p) => { const d = new Date(p.bought_at); return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); });
+    const monthSpent = sumPrices(month);
     const summary = q ? `
       <div class="card purchase-summary">
         <strong>${esc(rows[0].name)}</strong>
         <span class="muted">Última vez ${daysAgoText(rows[0].bought_at)} · ${rows.length} ${rows.length === 1 ? 'vez' : 'veces'} en 3 meses</span>
+        ${lastPrice ? `<span class="muted">Último precio: ${fmtMoney(lastPrice.price)} (${daysAgoText(lastPrice.bought_at)})</span>` : ''}
+      </div>` : monthSpent ? `
+      <div class="card purchase-summary">
+        <span class="muted">Gastado en ${now.toLocaleDateString('es-AR', { month: 'long' })}</span>
+        <strong class="big-money">${fmtMoney(monthSpent)}</strong>
       </div>` : '';
     const days = [];
     for (const p of rows) {
@@ -1730,11 +1895,12 @@ async function renderPurchases() {
     }
     el.innerHTML = summary + days.map((d) => `
       <section class="cat">
-        <h3>${esc(d.title)} <span class="count">${d.items.length}</span></h3>
+        <h3>${esc(d.title)} <span class="count">${d.items.length}</span>${sumPrices(d.items) ? `<span class="spent">${fmtMoney(sumPrices(d.items))}</span>` : ''}</h3>
         <ul>${d.items.map((p) => `
           <li class="purchase">
             ${catIcon(p.category, 16)}
             <span class="grow">${esc(p.name)}${p.quantity ? ` <span class="qty-tag">${esc(p.quantity)}</span>` : ''}</span>
+            ${p.price != null ? `<span class="purchase-price">${fmtMoney(p.price)}</span>` : ''}
             <span class="meta">${esc(nameOf(p.bought_by))}</span>
           </li>`).join('')}
         </ul>
@@ -1946,6 +2112,7 @@ function renderList() {
   if (!el) return;
   renderPredict(); // lo que ya está en la lista no se sugiere
   const items = visibleItems();
+  updateBadge();
   if (!items.length) {
     el.innerHTML = `<div class="empty">La lista está vacía.<br>¡Agregá lo primero que falte en casa!</div>`;
     return;
@@ -1958,17 +2125,25 @@ function renderList() {
   const allSections = orderedCategories()
     .map((c) => ({ ...c, items: pending.filter((i) => categoryOf(i) === c.name) }))
     .filter((c) => c.items.length);
-  if (!allSections.some((c) => c.name === state.filter)) state.filter = 'Todas';
+  // "Para mí": lo que alguien marcó como "lo compro yo"
+  const mine = pending.filter((i) => i.assigned_to === uid());
+  const showMine = state.members.length > 1 && mine.length > 0 && mine.length < pending.length;
+  if (state.filter === MINE ? !showMine : !allSections.some((c) => c.name === state.filter)) state.filter = 'Todas';
   const showAll = state.filter === 'Todas';
-  const sections = showAll ? allSections : allSections.filter((c) => c.name === state.filter);
-  const chips = [{ name: 'Todas', items: pending }, ...allSections];
+  const sections = showAll
+    ? allSections
+    : state.filter === MINE
+      ? allSections.map((c) => ({ ...c, items: c.items.filter((i) => i.assigned_to === uid()) })).filter((c) => c.items.length)
+      : allSections.filter((c) => c.name === state.filter);
+  const chips = [{ name: 'Todas', items: pending }, ...(showMine ? [{ name: MINE, items: mine, user: true }] : []), ...allSections];
+  const spent = sumPrices(done);
 
   el.innerHTML = `
-    ${allSections.length > 1 ? `
+    ${allSections.length > 1 || showMine ? `
       <div class="chips">
         ${chips.map((c) => `
           <button class="chip-btn ${c.name === state.filter ? 'active' : ''}" data-filter="${c.name}">
-            ${c.svg ? catIcon(c.name, 14) : ''} ${c.name} <span>${c.items.length}</span>
+            ${c.svg ? catIcon(c.name, 14) : c.user ? icon('user', 14) : ''} ${c.name} <span>${c.items.length}</span>
           </button>`).join('')}
       </div>` : ''}
     ${sections.map((c) => `
@@ -1979,16 +2154,133 @@ function renderList() {
     ${pending.length ? '' : `<div class="empty">${icon('checkCircle', 18)} ¡Está todo comprado!</div>`}
     ${done.length && showAll ? `
       <section class="cat bought">
-        <h3>Comprados <span class="count">${done.length}</span><button class="link" id="clear-done">Borrar comprados</button></h3>
+        <h3>Comprados <span class="count">${done.length}</span>${spent ? `<span class="spent">${fmtMoney(spent)}</span>` : ''}<button class="link" id="clear-done">Borrar comprados</button></h3>
         <ul>${done.map(itemRow).join('')}</ul>
       </section>` : ''}`;
+  fillPhotos(el);
+}
+const MINE = 'Para mí';
+
+// ───────────── Precio ─────────────
+const fmtMoney = (n) => `$ ${Number(n).toLocaleString('es-AR', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+// "1.200", "1200,50", "$ 1.200,5" → número; vacío → null; si no se entiende → NaN
+function parseMoney(s) {
+  let t = String(s ?? '').replace(/[$\s]/g, '');
+  if (!t) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 && n < 1e8 ? Math.round(n * 100) / 100 : NaN;
+}
+const sumPrices = (list) => list.reduce((s, x) => s + (Number(x.price) || 0), 0);
+
+async function askPrice(id) {
+  const item = state.items.find((i) => i.id === id);
+  if (!item) return;
+  const has = item.price != null;
+  const value = await sheet({
+    title: item.name,
+    input: { value: has ? String(item.price).replace('.', ',') : '', placeholder: 'Precio $', inputmode: 'decimal', maxlength: 14 },
+    confirmText: 'Guardar',
+    extra: has ? { label: 'Quitar', value: '' } : undefined,
+  });
+  if (value == null) return;
+  const price = parseMoney(value);
+  if (Number.isNaN(price)) return toast('Ese precio no se entiende');
+  item.price = price;
+  renderList();
+  queue({ op: 'update', id, changes: { price }, local: { price } });
+}
+
+// ───────────── Fotos ─────────────
+// Son privadas (solo las ve la familia de esa lista): se piden links que duran una semana y quedan guardados.
+const PHOTO_TTL = 7 * 86400;
+let photoUrls = cacheGet('photoUrls') || {}; // carpeta/archivo → { url, exp }
+const photoUrl = (path) => {
+  const p = photoUrls[path];
+  return p && p.exp > Date.now() + 3600000 ? p.url : null;
+};
+
+async function loadPhotoUrls(paths) {
+  const missing = [...new Set(paths)].filter((p) => p && !photoUrl(p));
+  if (!missing.length || !navigator.onLine) return false;
+  const { data, error } = await sb.storage.from('fotos').createSignedUrls(missing, PHOTO_TTL);
+  if (error || !data) return false;
+  const exp = Date.now() + PHOTO_TTL * 1000;
+  for (const d of data) if (d.signedUrl) photoUrls[d.path] = { url: d.signedUrl, exp };
+  for (const [k, v] of Object.entries(photoUrls)) if (v.exp < Date.now()) delete photoUrls[k];
+  cacheSet('photoUrls', photoUrls);
+  return true;
+}
+
+function fillPhotos(root) {
+  const imgs = [...root.querySelectorAll('img[data-photo]')];
+  const put = () => imgs.forEach((img) => {
+    const url = photoUrl(img.dataset.photo);
+    if (url && img.getAttribute('src') !== url) img.src = url;
+  });
+  put();
+  if (imgs.some((img) => !photoUrl(img.dataset.photo))) loadPhotoUrls(imgs.map((img) => img.dataset.photo)).then((ok) => ok && put());
+}
+
+// Se achica en el celular (1024 px, JPG) para que suba rápido y no gaste datos
+async function shrinkPhoto(file) {
+  let src = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => null);
+  if (!src) {
+    src = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('No se pudo abrir la foto'));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+  const k = Math.min(1, 1024 / Math.max(src.width, src.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(src.width * k);
+  canvas.height = Math.round(src.height * k);
+  canvas.getContext('2d').drawImage(src, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.72));
+}
+
+async function uploadPhoto(file) {
+  if (!navigator.onLine) throw offlineError;
+  const blob = await shrinkPhoto(file);
+  const path = `${state.group.id}/${newId()}.jpg`;
+  const { error } = await sb.storage.from('fotos').upload(path, blob, { contentType: 'image/jpeg', cacheControl: '604800' });
+  if (error) throw error;
+  return path;
+}
+
+function showPhoto(path) {
+  const url = path && photoUrl(path);
+  if (!url) return toast(navigator.onLine ? 'Cargando la foto…' : 'Sin conexión: la foto no se puede ver');
+  const wrap = document.createElement('div');
+  wrap.className = 'photo-view';
+  wrap.innerHTML = `<img src="${esc(url)}" alt="Foto del producto">`;
+  const close = () => {
+    wrap.remove();
+    document.removeEventListener('keydown', onKey);
+  };
+  const onKey = (e) => e.key === 'Escape' && close();
+  wrap.onclick = close;
+  document.addEventListener('keydown', onKey);
+  document.body.append(wrap);
 }
 
 function itemRow(i) {
   // Quién lo agregó (o quién lo compró, si está tachado). Si la lista es de una sola persona, no hace falta.
   const who = nameOf(i.checked ? i.checked_by : i.added_by);
-  const meta = state.members.length > 1
-    ? `<span class="meta who" aria-label="${i.checked ? 'Comprado' : 'Agregado'} por ${esc(who)}">${esc(who.charAt(0).toUpperCase() + who.slice(1))}</span>`
+  // Si alguien dijo "lo compro yo", eso le gana a quién lo agregó
+  const buyer = !i.checked && i.assigned_to ? i.assigned_to : null;
+  const meta = state.members.length < 2
+    ? ''
+    : buyer
+      ? `<span class="meta who assigned ${buyer === uid() ? 'mine' : ''}">${icon('user', 12)} ${esc(buyer === uid() ? 'Lo comprás vos' : `Lo compra ${nameOf(buyer)}`)}</span>`
+      : `<span class="meta who" aria-label="${i.checked ? 'Comprado' : 'Agregado'} por ${esc(who)}">${esc(who.charAt(0).toUpperCase() + who.slice(1))}</span>`;
+  const photo = i.photo ? `<button class="thumb" data-action="photo" aria-label="Ver foto"><img data-photo="${esc(i.photo)}" alt=""></button>` : '';
+  // Precio: en modo súper, lo tachado muestra "+ $" para anotarlo
+  const price = i.price != null || (i.checked && state.shopMode)
+    ? `<button class="price-btn ${i.price != null ? 'set' : ''}" data-action="price" aria-label="Precio">${i.price != null ? fmtMoney(i.price) : '+ $'}</button>`
     : '';
   // Detrás de cada producto: verde con tilde (deslizar a la derecha) y rojo con tacho (a la izquierda)
   return `
@@ -2002,6 +2294,7 @@ function itemRow(i) {
           ${i.note ? `<span class="note">${icon('note', 13)} ${esc(i.note)}</span>` : ''}
           ${meta}
         </div>
+        ${photo}${price}
         <button class="del note-btn" data-action="edit" aria-label="Editar">${icon('note', 18)}</button>
         <button class="del" data-action="delete" aria-label="Borrar">${icon('x', 18)}</button>
       </div>
@@ -2092,10 +2385,13 @@ async function insertItem({ name, quantity, category }) {
   if (state.filter !== 'Todas' && state.filter !== category) state.filter = 'Todas';
   // El id se crea acá, así el producto aparece al instante aunque no haya señal
   const row = { id: newId(), group_id: state.group.id, name, quantity: quantity || null, category, added_by: uid() };
-  const local = { ...row, checked: false, checked_by: null, checked_at: null, note: null, created_at: new Date().toISOString() };
+  // La foto que tenía ese producto la otra vez vuelve sola (la base hace lo mismo al guardarlo)
+  const photo = state.history.find((h) => h.name_key === name.trim().toLowerCase())?.photo || null;
+  const local = { ...row, checked: false, checked_by: null, checked_at: null, note: null, price: null, assigned_to: null, photo, created_at: new Date().toISOString() };
   state.items.push(local);
   renderList();
   queue({ op: 'insert', row, local }); // al subirse se vuelve a traer el historial
+  noteAdded(name);
 }
 
 // Ventana centrada propia (la usan los editores que tienen más de un campo)
@@ -2178,10 +2474,54 @@ function editItem(id) {
     <div class="row">${qtyFields(item.quantity ? q : { unit: defaultUnit(categoryOf(item)) })}</div>
     <select name="category" aria-label="Categoría">${categoryOptions(categoryOf(item))}</select>
     <input name="note" maxlength="120" autocomplete="off" placeholder="Nota" value="${esc(item.note || '')}" aria-label="Nota">
+    ${state.members.length > 1 ? `
+    <select name="assigned" aria-label="¿Quién lo compra?">
+      <option value="">Lo compra cualquiera</option>
+      ${state.members.map((m) => `<option value="${m.id}" ${m.id === item.assigned_to ? 'selected' : ''}>${m.id === uid() ? 'Lo compro yo' : `Lo compra ${esc(m.name)}`}</option>`).join('')}
+    </select>` : ''}
+    <div class="row price-row">
+      <input name="price" inputmode="decimal" maxlength="14" autocomplete="off" placeholder="Precio $" value="${item.price != null ? esc(String(item.price).replace('.', ',')) : ''}" aria-label="Precio">
+      <div class="photo-field" id="photo-field"></div>
+    </div>
+    <input type="file" accept="image/*" id="photo-input" hidden>
     <div class="sheet-actions">
       <button type="button" class="btn" data-cancel>Cancelar</button>
       <button class="btn primary">Guardar</button>
     </div>`);
+
+  // Foto: se sube apenas se elige, y se guarda en el producto al tocar "Guardar"
+  let photo = item.photo || null;
+  const photoField = form.querySelector('#photo-field');
+  const photoInput = form.querySelector('#photo-input');
+  const drawPhoto = (busy) => {
+    photoField.innerHTML = busy
+      ? `<span class="muted">${icon('camera', 18)} Subiendo…</span>`
+      : photo
+        ? `<button type="button" class="thumb" data-view aria-label="Ver foto"><img data-photo="${esc(photo)}" alt=""></button>
+           <button type="button" class="link" data-pick>Cambiar</button>
+           <button type="button" class="del" data-unset aria-label="Quitar foto">${icon('x', 18)}</button>`
+        : `<button type="button" class="pill photo-add" data-pick>${icon('camera', 18)} Foto</button>`;
+    fillPhotos(photoField);
+  };
+  drawPhoto();
+  photoField.onclick = (e) => {
+    if (e.target.closest('[data-pick]')) photoInput.click();
+    if (e.target.closest('[data-unset]')) { photo = null; drawPhoto(); }
+    if (e.target.closest('[data-view]')) showPhoto(photo);
+  };
+  photoInput.onchange = async () => {
+    const file = photoInput.files[0];
+    photoInput.value = '';
+    if (!file) return;
+    drawPhoto(true);
+    try {
+      photo = await uploadPhoto(file);
+      await loadPhotoUrls([photo]);
+    } catch (err) {
+      fail(isNetworkError(err) ? offlineError : err);
+    }
+    drawPhoto();
+  };
 
   // "Última compra: hace 12 días" (si hay señal)
   sb.from('purchases')
@@ -2211,11 +2551,17 @@ function editItem(id) {
     if (!name) return;
     const dup = visibleItems().some((i) => i.id !== id && !i.checked && normalize(i.name) === normalize(name));
     if (dup) return toast(`"${name}" ya está en la lista`);
+    const price = parseMoney(f.price);
+    if (Number.isNaN(price)) return toast('Ese precio no se entiende');
+    if (photoField.querySelector('.muted')) return toast('Esperá que termine de subir la foto');
     const changes = {
       name,
       quantity: formatQty(f.qty_num, f.unit),
       category: f.category,
       note: f.note.trim().slice(0, 120) || null,
+      price,
+      photo,
+      ...(f.assigned !== undefined ? { assigned_to: f.assigned || null } : {}),
     };
     close();
     Object.assign(item, changes);
@@ -2346,6 +2692,11 @@ const settingToggle = (key, ic, label) => `
     ${icon(ic, 20)}<span class="set-label">${label}</span>
     <input type="checkbox" class="switch" role="switch" data-pref="${key}" ${pref(key) ? 'checked' : ''}>
   </label>`;
+const pushToggle = (key, ic, label) => `
+  <label class="set-row">
+    ${icon(ic, 20)}<span class="set-label">${label}</span>
+    <input type="checkbox" class="switch" role="switch" data-push="${key}" ${pushOn(key) ? 'checked' : ''}>
+  </label>`;
 
 function renderSettings() {
   const name = state.profile?.display_name || '';
@@ -2392,6 +2743,14 @@ function renderSettings() {
     </section>
 
     <section>
+      <h3 class="set-title">Avisos</h3>
+      <div class="set-group">
+        ${pushToggle('shop', 'cart', 'Alguien va al súper')}
+        ${pushToggle('adds', 'plus', 'Agregan cosas')}
+      </div>
+    </section>
+
+    <section>
       <h3 class="set-title">Aplicación</h3>
       <div class="set-group">
         ${settingLink('share-app', 'send', 'Compartir la app')}
@@ -2423,6 +2782,7 @@ function renderSettings() {
     radiusRow.querySelector('.set-value').textContent = radiusText();
   });
   app.querySelectorAll('[data-pref]').forEach((el) => (el.onchange = () => setPref(el.dataset.pref, el.checked)));
+  app.querySelectorAll('[data-push]').forEach((el) => (el.onchange = () => togglePush(el.dataset.push, el.checked, el)));
   document.getElementById('edit-name').onclick = editDisplayName;
   document.getElementById('nick-rows')?.addEventListener('click', async (e) => {
     const g = state.groups.find((x) => x.id === e.target.closest('[data-nick-group]')?.dataset.nickGroup);
@@ -2446,6 +2806,8 @@ function renderSettings() {
       : { title: '¿Cerrar sesión?', confirmText: 'Cerrar sesión', danger: true });
     if (!ok) return;
     store.set('lastGroup', null);
+    await dropPushSub();
+    navigator.clearAppBadge?.().catch(() => {});
     clearLocalData();
     sb.auth.signOut();
   };
