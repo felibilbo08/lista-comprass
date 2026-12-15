@@ -809,12 +809,13 @@ select.unit, .add select.unit { padding-right: 20px; }
 .sheet .edit-head h2 { min-width: 0; }
 .segmented.compact#font-picker button { width: 42px; height: 34px; padding: 0; font-weight: 600; }
 
-/* Favoritos y Listas dentro del cuadro de agregar */
-.add-extras { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* Favoritos y Listas: dos globitos debajo del cuadro de agregar */
+.add-extras { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.shop-mode .add-extras { display: none; }
 .add-extras .pill {
   display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 6px 10px;
   font: inherit; font-size: 0.9rem; font-weight: 600; color: var(--text);
-  background: var(--bg); border: 1px solid var(--border); border-radius: 999px; cursor: pointer;
+  background: var(--card); border: 1px solid var(--border); border-radius: 999px; cursor: pointer;
 }
 .add-extras .pill:active { background: var(--accent-soft); }
 .add-extras .pill .ic { color: var(--accent); }
@@ -840,3 +841,37 @@ select.unit, .add select.unit { padding-right: 20px; }
 }
 .menu-pop button:active, .menu-pop button:focus-visible { background: var(--bg); outline: none; }
 .menu-pop .ic { color: var(--muted); }
+
+/* Foto del producto */
+.thumb { flex: none; width: 40px; height: 40px; padding: 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg); cursor: pointer; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb img:not([src]) { visibility: hidden; }
+.thumb.big { width: 64px; height: 64px; }
+.shop-mode .thumb { width: 52px; height: 52px; }
+.photo-field { display: flex; align-items: center; gap: 14px; min-height: 44px; }
+.photo-field .pill { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 44px; font: inherit; font-weight: 600; color: var(--text); background: var(--bg); border: 1px dashed var(--border); border-radius: 12px; cursor: pointer; }
+.photo-field .pill .ic { color: var(--accent); }
+.photo-field .muted { display: flex; align-items: center; gap: 6px; }
+.photo-view { position: fixed; inset: 0; z-index: 7000; background: rgba(0, 0, 0, 0.88); display: flex; align-items: center; justify-content: center; padding: 16px; animation: menu-in 0.14s ease-out; }
+.photo-view img { max-width: 100%; max-height: 100%; border-radius: 12px; }
+
+/* Precio */
+.price-btn { flex: none; font: inherit; font-size: 0.85rem; font-weight: 600; color: var(--muted); background: none; border: 1px dashed var(--border); border-radius: 999px; padding: 4px 10px; min-height: 32px; cursor: pointer; white-space: nowrap; }
+.price-btn.set { color: var(--text); border-style: solid; background: var(--bg); }
+.shop-mode .price-btn { font-size: 1rem; min-height: 40px; padding: 6px 12px; }
+.spent { margin-left: 6px; text-transform: none; letter-spacing: 0; color: var(--accent); font-weight: 700; }
+.purchase-price { font-size: 0.85rem; font-weight: 600; white-space: nowrap; }
+.big-money { font-size: 1.6rem; }
+
+/* "Lo compro yo" */
+.meta.assigned { display: inline-flex; align-items: center; gap: 4px; }
+.meta.assigned.mine { color: var(--accent); font-weight: 600; }
+
+/* Entrar con Google */
+#google-box[hidden] { display: none; }
+.google-btn { display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--card); }
+.or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 0.85rem; }
+.or::before, .or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.price-row > input { flex: 1 1 0; }
+.price-row > .photo-field { flex: 1 1 0; min-width: 0; gap: 8px; }
+.photo-field .thumb { width: 44px; height: 44px; }
