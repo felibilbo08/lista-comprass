@@ -107,7 +107,7 @@ const allCats = () => [
 const isCategory = (name) => allCats().some((c) => c.name === name);
 const catIcon = (name, size = 16) => icon(allCats().find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 49;
+const APP_VERSION = 50;
 
 const categoryOf = (item) => (isCategory(item.category) ? item.category : 'Otros');
 
@@ -939,6 +939,15 @@ function subscribe(gid) {
     .channel(`group-${gid}`, { config: { presence: { key: uid() } } })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'items', filter: `group_id=eq.${gid}` }, debounce(loadItems, 150))
     .on('postgres_changes', { event: '*', schema: 'public', table: 'group_members', filter: `group_id=eq.${gid}` }, debounce(loadMembers, 150))
+    // Nota, nombre, orden o categorías que cambió otro miembro
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'groups', filter: `id=eq.${gid}` }, ({ new: row }) => {
+      if (state.group?.id !== gid || !row) return;
+      for (const k of ['name', 'note', 'category_order', 'custom_categories']) if (k in row) state.group[k] = row[k];
+      const title = document.getElementById('group-title');
+      if (title) title.textContent = state.group.name;
+      renderNote();
+      renderList();
+    })
     .on('presence', { event: 'sync' }, renderShoppers)
     .subscribe((status) => {
       if (status === 'SUBSCRIBED') trackPresence();
@@ -962,6 +971,7 @@ function renderGroup() {
       <button class="btn ghost icon" id="back" aria-label="Volver">${icon('back', 22)}</button>
       <div class="grow">
         <h1 class="title-row"><span id="group-title">${esc(g.name)}</span>${isOwner ? `<button class="link title-edit" id="rename" aria-label="Cambiar nombre">${icon('note', 16)}</button>` : ''}</h1>
+        <button type="button" class="group-note" id="group-note" ${g.note ? '' : 'hidden'}>${icon('pin', 13)}<span>${esc(g.note || '')}</span></button>
       </div>
       <button class="btn ghost head-btn" id="members-btn" aria-label="Miembros">${icon('users', 22)}<span id="members-count">${state.members.length || ''}</span></button>
       <button class="btn ghost head-btn" id="more" aria-label="Más opciones" aria-haspopup="menu">${icon('more', 22)}</button>
@@ -1014,8 +1024,10 @@ function renderGroup() {
   document.getElementById('more').onclick = (e) => openMenu(e.currentTarget, [
     ['history', 'Historial', renderPurchases],
     ['sort', 'Ordenar', openSortDialog],
+    ['pin', 'Nota', editGroupNote],
     ['send', 'WhatsApp', shareWhatsApp],
   ]);
+  document.getElementById('group-note').onclick = editGroupNote;
   document.getElementById('favs').onclick = openFavorites;
   document.getElementById('templates').onclick = openTemplates;
   document.getElementById('predict').onclick = onPredictClick;
@@ -2220,6 +2232,30 @@ function renderList() {
   fillPhotos(el);
 }
 const MINE = 'Para mí';
+
+// ───────────── Nota fija de la lista ─────────────
+// "Miércoles 25% con Galicia": un renglón chiquito debajo del nombre. Solo se ve si hay algo escrito.
+function renderNote() {
+  const el = document.getElementById('group-note');
+  if (!el) return;
+  el.hidden = !state.group?.note;
+  el.querySelector('span').textContent = state.group?.note || '';
+}
+async function editGroupNote() {
+  const g = state.group;
+  if (!g) return;
+  const value = await sheet({
+    title: 'Nota de la lista',
+    input: { value: g.note || '', placeholder: 'Ej: Miércoles 25% con Galicia', maxlength: 140 },
+    confirmText: 'Guardar',
+    extra: g.note ? { label: 'Quitar', value: '' } : undefined,
+  });
+  if (value == null) return;
+  const { data, error } = await sb.rpc('set_group_note', { p_group: g.id, p_note: value });
+  if (error) return fail(isNetworkError(error) ? offlineError : error);
+  g.note = data;
+  renderNote();
+}
 
 // ───────────── "No había" ─────────────
 // Se marca en el súper y queda en la lista para la próxima. "Recién" = en las últimas 12 horas.
