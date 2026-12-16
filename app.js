@@ -107,7 +107,7 @@ const allCats = () => [
 const isCategory = (name) => allCats().some((c) => c.name === name);
 const catIcon = (name, size = 16) => icon(allCats().find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 50;
+const APP_VERSION = 51;
 
 const categoryOf = (item) => (isCategory(item.category) ? item.category : 'Otros');
 
@@ -971,13 +971,14 @@ function renderGroup() {
       <button class="btn ghost icon" id="back" aria-label="Volver">${icon('back', 22)}</button>
       <div class="grow">
         <h1 class="title-row"><span id="group-title">${esc(g.name)}</span>${isOwner ? `<button class="link title-edit" id="rename" aria-label="Cambiar nombre">${icon('note', 16)}</button>` : ''}</h1>
-        <button type="button" class="group-note" id="group-note" ${g.note ? '' : 'hidden'}>${icon('pin', 13)}<span>${esc(g.note || '')}</span></button>
       </div>
       <button class="btn ghost head-btn" id="members-btn" aria-label="Miembros">${icon('users', 22)}<span id="members-count">${state.members.length || ''}</span></button>
       <button class="btn ghost head-btn" id="more" aria-label="Más opciones" aria-haspopup="menu">${icon('more', 22)}</button>
     </header>
 
     <div id="shoppers" class="shoppers" hidden></div>
+
+    <button type="button" class="group-note" id="group-note" ${g.note ? '' : 'hidden'}>${icon('pin', 15)}<span>${esc(g.note || '')}</span></button>
 
     <form id="add-form" class="card add">
       <div class="name-row">
