@@ -1,4 +1,4 @@
-﻿import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 
 // ───────────── Íconos de línea (toman el color del texto) ─────────────
@@ -44,6 +44,8 @@ const ICON_PATHS = {
   camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
   bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21a2 2 0 0 0 4 0"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  chat: '<path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V6a1 1 0 0 1 1-1z"/><path d="M8 10h8M8 13h5"/>',
+  inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>',
   more: '<circle cx="12" cy="5" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/>',
   // Categorías
   leaf: '<path d="M5 19C5 11 10 5 20 4c-1 10-7 15-15 15z"/><path d="M5 19l8-8"/>',
@@ -107,7 +109,7 @@ const allCats = () => [
 const isCategory = (name) => allCats().some((c) => c.name === name);
 const catIcon = (name, size = 16) => icon(allCats().find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 52;
+const APP_VERSION = 53;
 
 const categoryOf = (item) => (isCategory(item.category) ? item.category : 'Otros');
 
@@ -271,21 +273,22 @@ const b64uBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g,
 async function savePushSub() {
   const shop = pushOn('shop');
   const adds = pushOn('adds');
+  const feedback = state.isAdmin && pushOn('fb'); // solo el administrador: "llegó una sugerencia"
   const reg = await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
-  if (!shop && !adds) {
+  if (!shop && !adds && !feedback) {
     if (sub) await sb.from('push_subs').delete().eq('endpoint', sub.endpoint);
     return;
   }
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(VAPID_PUBLIC) });
   const j = sub.toJSON();
-  const { error } = await sb.from('push_subs').upsert({ endpoint: j.endpoint, user_id: uid(), p256dh: j.keys.p256dh, auth: j.keys.auth, shop, adds });
+  const { error } = await sb.from('push_subs').upsert({ endpoint: j.endpoint, user_id: uid(), p256dh: j.keys.p256dh, auth: j.keys.auth, shop, adds, feedback });
   if (error) throw error;
 }
 
 // Al entrar se vuelve a anotar el celular (la suscripción puede cambiar sola)
 function refreshPushSub() {
-  if (pushOn('shop') || pushOn('adds')) savePushSub().catch(() => {});
+  if (pushOn('shop') || pushOn('adds') || pushOn('fb')) savePushSub().catch(() => {});
 }
 
 // Al cerrar sesión, ese celular deja de recibir los avisos de esa cuenta
@@ -299,6 +302,7 @@ async function dropPushSub() {
   } catch {}
   store.set('push:shop', null);
   store.set('push:adds', null);
+  store.set('push:fb', null);
 }
 
 async function togglePush(key, on, el) {
@@ -377,6 +381,10 @@ function updateBadge() {
 
 // Tocar un aviso con la app abierta: el service worker pide abrir esa lista
 navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (e.data?.openInbox && state.session && state.isAdmin) {
+    goToTab('settings');
+    return openInbox();
+  }
   const gid = e.data?.openGroup;
   if (!gid || !state.session || !state.groups.some((g) => g.id === gid)) return;
   if (state.tab !== 'list') {
@@ -525,7 +533,8 @@ if (sharedText) store.set('pendingShare', sharedText);
 if (urlParams.get('action')) store.set('pendingAction', urlParams.get('action'));
 // Tocar un aviso abre esa lista
 if (urlParams.get('group')) store.set('lastGroup', urlParams.get('group'));
-if (joinParam || isShare || urlParams.has('action') || urlParams.has('group')) history.replaceState(null, '', location.pathname.replace(/index\.html$/, ''));
+let openInboxAtStart = urlParams.has('buzon'); // aviso de sugerencia nueva (administrador)
+if (joinParam || isShare || urlParams.has('action') || urlParams.has('group') || openInboxAtStart) history.replaceState(null, '', location.pathname.replace(/index\.html$/, ''));
 
 let currentUid; // undefined hasta el primer evento, así siempre se renderiza algo
 sb.auth.onAuthStateChange((_event, session) => {
@@ -663,6 +672,8 @@ async function afterAuth() {
   state.promos = null;
   // Al administrador se le marca la pestaña de promos si hay que actualizar alguna
   if (state.isAdmin) loadPromos().then(renderTabs);
+  state.fbUnread = 0;
+  if (state.isAdmin) loadFbUnread();
 
   let target = store.get('lastGroup');
   const code = store.get('pendingJoin');
@@ -676,6 +687,11 @@ async function afterAuth() {
   await loadGroups();
   // Si llegó algo compartido o un atajo y hay una sola lista, se abre directo esa
   if (!target && state.groups.length === 1 && (store.get('pendingShare') || store.get('pendingAction'))) target = state.groups[0].id;
+  if (openInboxAtStart && state.isAdmin) {
+    openInboxAtStart = false;
+    goToTab('settings');
+    return openInbox();
+  }
   if (target && state.groups.some((g) => g.id === target)) openGroup(target);
   else renderGroups();
 }
@@ -2943,7 +2959,7 @@ function renderTabs() {
     <button class="${state.tab === 'list' ? 'active' : ''}" data-tab="list" aria-label="Lista de compras"><span>${icon('cart', 24)}</span><em>Listas</em></button>
     <button class="${state.tab === 'map' ? 'active' : ''}" data-tab="map" aria-label="Mapa de comercios"><span>${icon('map', 24)}</span><em>Mapa</em></button>
     <button class="${state.tab === 'promos' ? 'active' : ''}" data-tab="promos" aria-label="Promos y descuentos"><span>${icon('tag', 24)}</span><em>Promos</em>${expiringPromos().length ? '<i class="dot"></i>' : ''}</button>
-    <button class="${state.tab === 'settings' ? 'active' : ''}" data-tab="settings" aria-label="Ajustes"><span>${icon('settings', 24)}</span><em>Ajustes</em></button>`;
+    <button class="${state.tab === 'settings' ? 'active' : ''}" data-tab="settings" aria-label="Ajustes"><span>${icon('settings', 24)}</span><em>Ajustes</em>${state.fbUnread ? '<i class="dot"></i>' : ''}</button>`;
 }
 
 // ───────────── Ajustes ─────────────
@@ -3023,9 +3039,19 @@ function renderSettings() {
       <h3 class="set-title">Aplicación</h3>
       <div class="set-group">
         ${settingLink('share-app', 'send', 'Compartir la app')}
+        ${settingLink('send-feedback', 'chat', 'Mandar una sugerencia')}
         ${settingLink('check-update', 'refresh', 'Buscar actualización', `Versión ${APP_VERSION}`)}
       </div>
     </section>
+
+    ${state.isAdmin ? `
+    <section>
+      <h3 class="set-title">Administrador</h3>
+      <div class="set-group">
+        ${settingLink('open-inbox', 'inbox', 'Buzón de sugerencias', fbUnreadText())}
+        ${pushToggle('fb', 'bell', 'Avisarme cuando llega una')}
+      </div>
+    </section>` : ''}
 
     <section>
       <h3 class="set-title">Cuenta</h3>
@@ -3058,6 +3084,12 @@ function renderSettings() {
     if (g && (await editNickname(g))) refreshNickRows();
   });
   document.getElementById('share-app').onclick = shareApp;
+  document.getElementById('send-feedback').onclick = openFeedback;
+  const inboxRow = document.getElementById('open-inbox');
+  if (inboxRow) {
+    inboxRow.onclick = openInbox;
+    loadFbUnread();
+  }
   document.getElementById('check-update').onclick = async () => {
     try {
       const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
@@ -3081,6 +3113,101 @@ function renderSettings() {
     sb.auth.signOut();
   };
   loadNicks().then(refreshNickRows);
+}
+
+// ───────────── Sugerencias ─────────────
+// Se mandan anónimas (la base no guarda quién). Solo el administrador las lee, en Ajustes → Buzón.
+const FB_KINDS = [['idea', '💡', 'Idea'], ['bug', '🐞', 'Algo anda mal'], ['otra', '💬', 'Otra']];
+const fbKind = (k) => FB_KINDS.find((x) => x[0] === k) || FB_KINDS[2];
+const deviceText = () => {
+  const ua = navigator.userAgent;
+  const os = /iPhone|iPad/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : 'Otro';
+  return `${matchMedia('(hover: hover) and (pointer: fine)').matches ? 'Compu' : 'Celular'} · ${os}${isStandalone ? ' · instalada' : ''}`;
+};
+
+function openFeedback() {
+  let kind = 'idea';
+  const { form, close } = openDialog('Mandar una sugerencia', `
+    <h2>Mandar una sugerencia</h2>
+    <div class="segmented fb-kinds">${FB_KINDS.map(([k, e, l]) => `
+      <button type="button" class="${k === kind ? 'active' : ''}" data-kind="${k}"><span>${e}</span>${l}</button>`).join('')}
+    </div>
+    <textarea name="msg" rows="5" maxlength="1000" required placeholder="Contanos qué agregarías, qué no te anda o lo que quieras" aria-label="Sugerencia"></textarea>
+    <p class="muted fb-anon">${icon('lock', 14)} Es anónima: no se guarda quién la mandó.</p>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Cancelar</button>
+      <button class="btn primary">Mandar</button>
+    </div>`);
+  form.querySelector('.fb-kinds').onclick = (e) => {
+    const b = e.target.closest('[data-kind]');
+    if (!b) return;
+    kind = b.dataset.kind;
+    form.querySelectorAll('[data-kind]').forEach((x) => x.classList.toggle('active', x === b));
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = form.elements.msg.value.trim();
+    if (!msg) return;
+    const btn = form.querySelector('.btn.primary');
+    btn.disabled = true;
+    const { data: id, error } = await sb.rpc('send_feedback', { p_kind: kind, p_message: msg, p_version: APP_VERSION, p_device: deviceText() });
+    btn.disabled = false;
+    if (error) return fail(isNetworkError(error) ? offlineError : error);
+    close();
+    toast('¡Gracias! Ya llegó');
+    callAvisar({ kind: 'feedback', feedback_id: id });
+  };
+  form.elements.msg.focus();
+}
+
+const fbUnreadText = () => (state.fbUnread ? `<strong>${state.fbUnread} ${state.fbUnread === 1 ? 'nueva' : 'nuevas'}</strong>` : '');
+async function loadFbUnread() {
+  const { count, error } = await sb.from('feedback').select('id', { count: 'exact', head: true }).eq('read', false);
+  if (error) return;
+  state.fbUnread = count || 0;
+  renderTabs();
+  const v = document.querySelector('#open-inbox .set-value');
+  if (v) v.innerHTML = fbUnreadText();
+}
+
+async function openInbox() {
+  const { data, error } = await sb.from('feedback').select('*').order('created_at', { ascending: false }).limit(200);
+  if (error) return fail(isNetworkError(error) ? offlineError : error);
+  const row = (f) => `
+    <li class="fb-item ${f.read ? '' : 'unread'}" data-fb="${f.id}">
+      <div class="fb-head">
+        <span>${fbKind(f.kind)[1]} ${fbKind(f.kind)[2]}</span>
+        <span class="muted">${fmtDate(f.created_at.slice(0, 10))}</span>
+        <button type="button" class="link danger" data-del-fb aria-label="Borrar">${icon('trash', 16)}</button>
+      </div>
+      <p>${esc(f.message)}</p>
+      <span class="muted fb-meta">${[f.device, f.app_version && `v${f.app_version}`].filter(Boolean).map(esc).join(' · ')}</span>
+    </li>`;
+  const { form } = openDialog('Buzón de sugerencias', `
+    <h2>Buzón de sugerencias</h2>
+    <ul class="fb-list">${data.length ? data.map(row).join('') : '<li class="muted fb-empty">Todavía no llegó ninguna</li>'}</ul>
+    <div class="sheet-actions"><button type="button" class="btn primary" data-cancel>Listo</button></div>`);
+  form.classList.add('fb-sheet');
+  form.onsubmit = (e) => e.preventDefault();
+  form.querySelector('.fb-list').onclick = async (e) => {
+    const li = e.target.closest('[data-del-fb]') && e.target.closest('[data-fb]');
+    if (!li) return;
+    if (!(await sheet({ title: '¿Borrar esta sugerencia?', confirmText: 'Borrar', danger: true }))) return;
+    const { error: delError } = await sb.from('feedback').delete().eq('id', li.dataset.fb);
+    if (delError) return fail(isNetworkError(delError) ? offlineError : delError);
+    li.remove();
+    if (!form.querySelector('[data-fb]')) form.querySelector('.fb-list').innerHTML = '<li class="muted fb-empty">Todavía no llegó ninguna</li>';
+  };
+  // Al abrir el buzón, lo nuevo queda leído (se sigue viendo resaltado hasta cerrarlo)
+  if (data.some((f) => !f.read)) {
+    const { error: readError } = await sb.from('feedback').update({ read: true }).eq('read', false);
+    if (!readError) {
+      state.fbUnread = 0;
+      renderTabs();
+      const v = document.querySelector('#open-inbox .set-value');
+      if (v) v.innerHTML = '';
+    }
+  }
 }
 
 // Apodo de cada lista { id de la lista: apodo }. Sin apodo se usa el nombre general.
