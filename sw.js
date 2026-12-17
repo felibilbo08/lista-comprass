@@ -1,5 +1,5 @@
-﻿// Service worker: permite instalar la app y abrirla sin conexión (muestra la última versión cargada)
-const CACHE = 'lista-super-v52';
+// Service worker: permite instalar la app y abrirla sin conexión (muestra la última versión cargada)
+const CACHE = 'lista-super-v53';
 // Librerías de otros sitios (Supabase, mapa). Tienen la versión en el link, así que no cambian: se guardan aparte
 const CDN_CACHE = 'lista-super-cdn';
 const CDN_HOSTS = ['cdn.jsdelivr.net', 'cdnjs.cloudflare.com'];
@@ -26,7 +26,7 @@ self.addEventListener('push', (e) => {
       renotify: !!d.tag,
       icon: 'icon-192.png',
       badge: 'badge.png',
-      data: { group: d.group },
+      data: { group: d.group, open: d.open },
     }),
     // Número en el ícono (en los celulares que lo permiten)
     d.badge != null && self.navigator.setAppBadge ? self.navigator.setAppBadge(d.badge).catch(() => {}) : null,
@@ -37,13 +37,15 @@ self.addEventListener('push', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const group = e.notification.data?.group;
+  const inbox = e.notification.data?.open === 'buzon'; // sugerencia nueva: abre el buzón
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
     const open = list[0];
     if (open) {
-      if (group) open.postMessage({ openGroup: group });
+      if (inbox) open.postMessage({ openInbox: true });
+      else if (group) open.postMessage({ openGroup: group });
       return open.focus();
     }
-    return self.clients.openWindow(group ? `./?group=${group}` : './');
+    return self.clients.openWindow(inbox ? './?buzon=1' : group ? `./?group=${group}` : './');
   }));
 });
 
