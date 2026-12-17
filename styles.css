@@ -930,3 +930,21 @@ select.unit, .add select.unit { padding-right: 20px; }
 .group-note { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 10px 14px; font: inherit; font-size: 0.92rem; line-height: 1.35; color: var(--text); text-align: left; background: color-mix(in srgb, var(--card) 88%, var(--text)); border: none; border-radius: 16px; cursor: pointer; overflow-wrap: anywhere; }
 .group-note[hidden] { display: none; }
 .group-note .ic { flex: none; margin-top: 2px; color: var(--accent); }
+/* Sugerencias y buzón (v53) */
+.fb-kinds button { font-size: 0.8rem; }
+.sheet textarea {
+  font: inherit; width: 100%; box-sizing: border-box; resize: vertical; min-height: 110px;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text);
+}
+.sheet textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+.fb-anon { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; margin: 0; }
+.fb-sheet { max-height: 85vh; display: flex; flex-direction: column; }
+.fb-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.fb-item { padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--card) 88%, var(--text)); }
+.fb-item.unread { box-shadow: inset 3px 0 0 var(--accent); }
+.fb-head { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; font-weight: 600; }
+.fb-head .muted { font-weight: 400; margin-left: auto; }
+.fb-head .link { padding: 4px; display: flex; }
+.fb-item p { margin: 6px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-meta { font-size: 0.75rem; }
+.fb-empty { text-align: center; padding: 20px 0; }
