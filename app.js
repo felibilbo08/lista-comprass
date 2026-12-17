@@ -107,7 +107,7 @@ const allCats = () => [
 const isCategory = (name) => allCats().some((c) => c.name === name);
 const catIcon = (name, size = 16) => icon(allCats().find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 51;
+const APP_VERSION = 52;
 
 const categoryOf = (item) => (isCategory(item.category) ? item.category : 'Otros');
 
@@ -1433,11 +1433,49 @@ function openMenu(anchor, options) {
 }
 
 // ───────────── Compartir por WhatsApp ─────────────
+// Si hay más de una categoría, primero se eligen cuáles mandar (ej: solo Almacén)
 function shareWhatsApp() {
   const pending = visibleItems().filter((i) => !i.checked);
   if (!pending.length) return toast('No hay nada pendiente para mandar');
+  const cats = orderedCategories()
+    .map((c) => ({ ...c, n: pending.filter((i) => categoryOf(i) === c.name).length }))
+    .filter((c) => c.n);
+  if (cats.length === 1) return sendWhatsApp(pending, cats);
+  const { form, close } = openDialog('Mandar por WhatsApp', `
+    <h2>Mandar por WhatsApp</h2>
+    <ul class="fav-list">${cats.map((c, i) => `
+      <li><label class="fav-row">
+        <input type="checkbox" name="pick" value="${i}" checked>
+        ${catIcon(c.name, 18)}
+        <span class="grow">${esc(c.name)}</span>
+        <span class="muted">${c.n}</span>
+      </label></li>`).join('')}
+    </ul>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Cancelar</button>
+      <button class="btn primary">Mandar</button>
+    </div>`);
+  form.classList.add('fav-sheet');
+  const btn = form.querySelector('.btn.primary');
+  const picked = () => [...form.querySelectorAll('input[name=pick]:checked')].map((x) => cats[x.value]);
+  const update = () => {
+    const n = picked().reduce((s, c) => s + c.n, 0);
+    btn.disabled = !n;
+    btn.textContent = n ? `Mandar ${n}` : 'Mandar';
+  };
+  form.onchange = update;
+  update();
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const chosen = picked();
+    close();
+    sendWhatsApp(pending, chosen);
+  };
+}
+
+function sendWhatsApp(pending, cats) {
   const lines = [`🛒 *${state.group.name}*`];
-  for (const c of orderedCategories()) {
+  for (const c of cats) {
     const items = pending.filter((i) => categoryOf(i) === c.name);
     if (!items.length) continue;
     lines.push('', `${c.emoji} *${c.name}*`);
