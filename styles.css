@@ -66,7 +66,7 @@ body {
 #app {
   max-width: 560px;
   margin: 0 auto;
-  padding: max(16px, env(safe-area-inset-top)) 16px calc(160px + env(safe-area-inset-bottom));
+  padding: max(16px, env(safe-area-inset-top)) 16px calc(90px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -438,23 +438,19 @@ select.unit, .add select.unit { flex: 0 0 72px; width: 72px; padding-left: 8px; 
 .day-check input { width: auto; min-height: 0; }
 
 /* Pestañas de abajo */
-/* Barra flotante, más arriba que el cartel "Powered by Netlify" (obligatorio en el plan gratis) */
+/* Barra pegada abajo, de lado a lado (la pestaña elegida se marca con una pastilla verde detrás del ícono) */
 .tabs {
   position: fixed;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(72px + env(safe-area-inset-bottom));
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 20;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
-  width: 300px;
-  max-width: calc(100% - 32px);
-  padding: 6px;
+  padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
   background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  border-top: 1px solid var(--border);
 }
 .tabs[hidden] { display: none; }
 .tabs button {
@@ -464,20 +460,19 @@ select.unit, .add select.unit { flex: 0 0 72px; width: 72px; padding-left: 8px; 
   background: none;
   border: none;
   color: var(--muted);
-  padding: 10px 0;
+  padding: 4px 0;
   display: flex;
   justify-content: center;
   cursor: pointer;
   border-radius: 999px;
 }
-.tabs button span { display: flex; color: var(--muted); transition: transform 0.15s, color 0.15s; }
-.tabs button.active { background: var(--accent-soft); }
-.tabs button.active span { color: var(--accent); transform: scale(1.08); }
+.tabs button span { display: flex; padding: 5px 20px; border-radius: 999px; color: var(--muted); transition: background 0.15s, color 0.15s; }
+.tabs button.active span { background: var(--accent-soft); color: var(--accent); }
 .tabs button { position: relative; }
 .tabs .dot {
   position: absolute;
-  top: 7px;
-  left: calc(50% + 10px);
+  top: 4px;
+  left: calc(50% + 12px);
   width: 9px;
   height: 9px;
   border-radius: 50%;
@@ -607,7 +602,7 @@ select.unit, .add select.unit { flex: 0 0 72px; width: 72px; padding-left: 8px; 
 .toast {
   position: fixed;
   left: 50%;
-  bottom: calc(150px + env(safe-area-inset-bottom));
+  bottom: calc(76px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   background: var(--text);
   color: var(--bg);
@@ -902,8 +897,8 @@ select.unit, .add select.unit { padding-right: 20px; }
 
   /* Pestañas → barra a la izquierda con nombres */
   .tabs {
-    left: 0; top: 0; bottom: 0; transform: none;
-    width: 232px; max-width: none;
+    left: 0; right: auto; top: 0; bottom: 0; transform: none;
+    width: 232px; max-width: none; border-top: none;
     grid-template-columns: 1fr; grid-auto-rows: max-content; align-content: start; gap: 4px;
     padding: 22px 14px; border-radius: 0; border: none; border-right: 1px solid var(--border); box-shadow: none;
   }
@@ -912,7 +907,8 @@ select.unit, .add select.unit { padding-right: 20px; }
   .tabs button { justify-content: flex-start; align-items: center; gap: 14px; padding: 11px 14px; border-radius: 12px; font-size: 0.95rem; color: var(--text); }
   .tabs button:hover { background: var(--bg); }
   .tabs button.active { background: var(--accent-soft); color: var(--accent); }
-  .tabs button.active span { transform: none; }
+  .tabs button span { padding: 0; }
+  .tabs button.active span { background: none; }
   .tabs em { display: inline; font-style: normal; }
   .tabs .dot { top: 12px; left: 32px; }
 
