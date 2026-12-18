@@ -44,6 +44,7 @@ const ICON_PATHS = {
   camera: '<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/>',
   bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21a2 2 0 0 0 4 0"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  bulb: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.4 1 1.1 1 1.8V16h5v-.3c0-.7.4-1.4 1-1.8A6 6 0 0 0 12 3z"/>',
   chat: '<path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V6a1 1 0 0 1 1-1z"/><path d="M8 10h8M8 13h5"/>',
   inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-6z"/>',
   more: '<circle cx="12" cy="5" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="19" r="1.3" fill="currentColor"/>',
@@ -109,7 +110,7 @@ const allCats = () => [
 const isCategory = (name) => allCats().some((c) => c.name === name);
 const catIcon = (name, size = 16) => icon(allCats().find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 54;
+const APP_VERSION = 55;
 
 const categoryOf = (item) => (isCategory(item.category) ? item.category : 'Otros');
 
@@ -3039,7 +3040,7 @@ function renderSettings() {
       <h3 class="set-title">Aplicación</h3>
       <div class="set-group">
         ${settingLink('share-app', 'send', 'Compartir la app')}
-        ${settingLink('send-feedback', 'chat', 'Mandar una sugerencia')}
+        ${settingLink('send-feedback', 'chat', 'Dar tu opinión')}
         ${settingLink('check-update', 'refresh', 'Buscar actualización', `Versión ${APP_VERSION}`)}
       </div>
     </section>
@@ -3048,7 +3049,7 @@ function renderSettings() {
     <section>
       <h3 class="set-title">Administrador</h3>
       <div class="set-group">
-        ${settingLink('open-inbox', 'inbox', 'Buzón de sugerencias', fbUnreadText())}
+        ${settingLink('open-inbox', 'inbox', 'Buzón de opiniones', fbUnreadText())}
         ${pushToggle('fb', 'bell', 'Avisarme cuando llega una')}
       </div>
     </section>` : ''}
@@ -3117,7 +3118,8 @@ function renderSettings() {
 
 // ───────────── Sugerencias ─────────────
 // Se mandan anónimas (la base no guarda quién). Solo el administrador las lee, en Ajustes → Buzón.
-const FB_KINDS = [['idea', '💡', 'Idea'], ['bug', '🐞', 'Algo anda mal'], ['otra', '💬', 'Otra']];
+// [tipo, ícono, nombre]: íconos de línea como el resto de la app (nada de emojis de colores)
+const FB_KINDS = [['idea', 'bulb', 'Idea'], ['bug', 'alert', 'Problema'], ['otra', 'chat', 'Otra cosa']];
 const fbKind = (k) => FB_KINDS.find((x) => x[0] === k) || FB_KINDS[2];
 const deviceText = () => {
   const ua = navigator.userAgent;
@@ -3127,12 +3129,12 @@ const deviceText = () => {
 
 function openFeedback() {
   let kind = 'idea';
-  const { form, close } = openDialog('Mandar una sugerencia', `
-    <h2>Mandar una sugerencia</h2>
-    <div class="segmented fb-kinds">${FB_KINDS.map(([k, e, l]) => `
-      <button type="button" class="${k === kind ? 'active' : ''}" data-kind="${k}"><span>${e}</span>${l}</button>`).join('')}
+  const { form, close } = openDialog('Tu opinión', `
+    <h2>Tu opinión</h2>
+    <div class="segmented fb-kinds">${FB_KINDS.map(([k, ic, l]) => `
+      <button type="button" class="${k === kind ? 'active' : ''}" data-kind="${k}"><span>${icon(ic, 20)}</span>${l}</button>`).join('')}
     </div>
-    <textarea name="msg" rows="5" maxlength="1000" required placeholder="Contanos qué agregarías, qué no te anda o lo que quieras" aria-label="Sugerencia"></textarea>
+    <textarea name="msg" rows="5" maxlength="1000" required placeholder="¿Qué agregarías o cambiarías? ¿Algo no funciona bien?" aria-label="Tu opinión"></textarea>
     <p class="muted fb-anon">${icon('lock', 14)} Es anónima: no se guarda quién la mandó.</p>
     <div class="sheet-actions">
       <button type="button" class="btn" data-cancel>Cancelar</button>
@@ -3176,15 +3178,15 @@ async function openInbox() {
   const row = (f) => `
     <li class="fb-item ${f.read ? '' : 'unread'}" data-fb="${f.id}">
       <div class="fb-head">
-        <span>${fbKind(f.kind)[1]} ${fbKind(f.kind)[2]}</span>
+        <span class="fb-kind">${icon(fbKind(f.kind)[1], 16)} ${fbKind(f.kind)[2]}</span>
         <span class="muted">${fmtDate(f.created_at.slice(0, 10))}</span>
         <button type="button" class="link danger" data-del-fb aria-label="Borrar">${icon('trash', 16)}</button>
       </div>
       <p>${esc(f.message)}</p>
       <span class="muted fb-meta">${[f.device, f.app_version && `v${f.app_version}`].filter(Boolean).map(esc).join(' · ')}</span>
     </li>`;
-  const { form } = openDialog('Buzón de sugerencias', `
-    <h2>Buzón de sugerencias</h2>
+  const { form } = openDialog('Buzón de opiniones', `
+    <h2>Buzón de opiniones</h2>
     <ul class="fb-list">${data.length ? data.map(row).join('') : '<li class="muted fb-empty">Todavía no llegó ninguna</li>'}</ul>
     <div class="sheet-actions"><button type="button" class="btn primary" data-cancel>Listo</button></div>`);
   form.classList.add('fb-sheet');
@@ -3192,7 +3194,7 @@ async function openInbox() {
   form.querySelector('.fb-list').onclick = async (e) => {
     const li = e.target.closest('[data-del-fb]') && e.target.closest('[data-fb]');
     if (!li) return;
-    if (!(await sheet({ title: '¿Borrar esta sugerencia?', confirmText: 'Borrar', danger: true }))) return;
+    if (!(await sheet({ title: '¿Borrar esta opinión?', confirmText: 'Borrar', danger: true }))) return;
     const { error: delError } = await sb.from('feedback').delete().eq('id', li.dataset.fb);
     if (delError) return fail(isNetworkError(delError) ? offlineError : delError);
     li.remove();
