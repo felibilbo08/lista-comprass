@@ -15,7 +15,7 @@
     // Si quedaron cambios sin subir (hechos sin señal), primero se suben y se muda la próxima vez.
     try {
       if (location.hostname === 'felibilbo08.github.io' && !localStorage.getItem('outbox'))
-        location.replace('https://listadelsuper.pages.dev/' + location.search + location.hash);
+        location.replace('https://listadelsuper.pages.dev/' + (location.search ? location.search + '&' : '?') + 'mudanza=1' + location.hash);
     } catch (e) {}
     // Tema elegido (claro/oscuro) aplicado antes de pintar, para que no parpadee
     try {
