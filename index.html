@@ -11,6 +11,12 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <script>
+    // La app se mudó a listadelsuper.pages.dev: el link viejo lleva al nuevo (con invitaciones y todo).
+    // Si quedaron cambios sin subir (hechos sin señal), primero se suben y se muda la próxima vez.
+    try {
+      if (location.hostname === 'felibilbo08.github.io' && !localStorage.getItem('outbox'))
+        location.replace('https://listadelsuper.pages.dev/' + location.search + location.hash);
+    } catch (e) {}
     // Tema elegido (claro/oscuro) aplicado antes de pintar, para que no parpadee
     try {
       var t = localStorage.getItem('theme');
