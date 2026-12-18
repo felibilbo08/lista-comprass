@@ -110,7 +110,7 @@ const allCats = () => [
 const isCategory = (name) => allCats().some((c) => c.name === name);
 const catIcon = (name, size = 16) => icon(allCats().find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 55;
+const APP_VERSION = 56;
 
 const categoryOf = (item) => (isCategory(item.category) ? item.category : 'Otros');
 
@@ -535,7 +535,9 @@ if (urlParams.get('action')) store.set('pendingAction', urlParams.get('action'))
 // Tocar un aviso abre esa lista
 if (urlParams.get('group')) store.set('lastGroup', urlParams.get('group'));
 let openInboxAtStart = urlParams.has('buzon'); // aviso de sugerencia nueva (administrador)
-if (joinParam || isShare || urlParams.has('action') || urlParams.has('group') || openInboxAtStart) history.replaceState(null, '', location.pathname.replace(/index\.html$/, ''));
+// Llegó desde el link viejo (felibilbo08.github.io): se avisa una sola vez que hay que reinstalar
+if (urlParams.has('mudanza') && !store.get('movedSeen')) store.set('movedNotice', '1');
+if (joinParam || isShare || urlParams.has('action') || urlParams.has('group') || openInboxAtStart || urlParams.has('mudanza')) history.replaceState(null, '', location.pathname.replace(/index\.html$/, ''));
 
 let currentUid; // undefined hasta el primer evento, así siempre se renderiza algo
 sb.auth.onAuthStateChange((_event, session) => {
@@ -648,6 +650,37 @@ function renderInstall() {
   };
 }
 renderInstall();
+
+// Cartel de una sola vez para quien llegó desde el link viejo: reinstalar y borrar el ícono viejo
+function showMovedNotice() {
+  if (!store.get('movedNotice') || isStandalone) return;
+  // Se muestra una sola vez, se cierre como se cierre
+  store.set('movedNotice', null);
+  store.set('movedSeen', '1');
+  const { form, close } = openDialog('La app se mudó', `
+    <h2>La app se mudó</h2>
+    <p class="muted">Ahora está en <strong>listadelsuper.pages.dev</strong>. Tus listas siguen todas como estaban.</p>
+    <ol class="moved-steps">
+      <li>Instalala de nuevo desde acá.</li>
+      <li>Borrá el ícono viejo de la app.</li>
+      <li>Si te lo pide, entrá con tu cuenta de siempre.</li>
+    </ol>
+    <div class="sheet-actions">
+      <button type="button" class="btn" data-cancel>Entendido</button>
+      ${installPrompt ? '<button class="btn primary">Instalar</button>' : ''}
+    </div>`);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    close();
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    await installPrompt.userChoice;
+    installPrompt = null;
+    renderInstall();
+  };
+}
+// Se espera un poco: así el celular alcanza a ofrecer el botón "Instalar"
+setTimeout(showMovedNotice, 1500);
 
 async function afterAuth() {
   unsubscribe();
@@ -2147,7 +2180,7 @@ function celebrate() {
   canvas.width = innerWidth * dpr;
   canvas.height = innerHeight * dpr;
   ctx.scale(dpr, dpr);
-  const colors = ['#22c55e', '#f59e0b', '#3b82f6', '#ef4444', '#a855f7', '#14b8a6'];
+  const colors = ['#16a34a', '#22c55e', '#86efac', '#15803d', '#15291d', '#bbf7d0']; // verdes y negro de la app
   const bits = Array.from({ length: 140 }, () => ({
     x: innerWidth / 2 + (Math.random() - 0.5) * 80,
     y: innerHeight * 0.45,
@@ -3485,17 +3518,18 @@ const CART_SVG = `<svg viewBox="100 130 330 290" width="26" height="26" aria-hid
   <path d="M120 150h46l38 176h170l34-122H182" fill="none" stroke="currentColor" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
   <circle cx="226" cy="376" r="28" fill="currentColor"/><circle cx="352" cy="376" r="28" fill="currentColor"/></svg>`;
 
+// Todos los pines en el verde de la app; cada tipo se distingue por su ícono de línea
 const PLACE_TYPES = {
-  supermarket: { label: 'Supermercado', plural: 'Súper', icon: '🛒', svg: 'cart', pin: CART_SVG, color: '#16a34a' },
-  greengrocer: { label: 'Verdulería', plural: 'Verdulerías', icon: '🥬', svg: 'leaf', color: '#84cc16' },
-  convenience: { label: 'Almacén', plural: 'Almacenes', icon: '🥫', svg: 'can', color: '#f59e0b' },
-  butcher: { label: 'Carnicería', plural: 'Carnicerías', icon: '🥩', svg: 'meat', color: '#dc2626' },
-  bakery: { label: 'Panadería', plural: 'Panaderías', icon: '🥖', svg: 'bread', color: '#b45309' },
+  supermarket: { label: 'Supermercado', plural: 'Súper', svg: 'cart', pin: CART_SVG },
+  greengrocer: { label: 'Verdulería', plural: 'Verdulerías', svg: 'leaf' },
+  convenience: { label: 'Almacén', plural: 'Almacenes', svg: 'can' },
+  butcher: { label: 'Carnicería', plural: 'Carnicerías', svg: 'meat' },
+  bakery: { label: 'Panadería', plural: 'Panaderías', svg: 'bread' },
 };
 const pinHtml = (type, hasPromo) => {
   const t = PLACE_TYPES[type];
   const badge = hasPromo ? '<span class="balloon-badge">%</span>' : '';
-  return `<div class="balloon" style="--c:${t.color}"><div class="balloon-head">${t.pin || t.icon}${badge}</div><div class="balloon-tip"></div></div>`;
+  return `<div class="balloon"><div class="balloon-head">${t.pin || icon(t.svg, 23)}${badge}</div><div class="balloon-tip"></div></div>`;
 };
 const RADII = [1500, 3000, 5000]; // metros
 const SCAN_ZOOM = 14; // los comercios vienen completos recién en los tiles de zoom 14
@@ -3940,7 +3974,7 @@ function drawPlaces() {
 
   document.getElementById('places').innerHTML = shown.slice(0, 20).map((p) => `
     <li data-place="${p.id}">
-      <span class="place-icon" style="--c:${PLACE_TYPES[p.type].color}">${icon(PLACE_TYPES[p.type].svg, 20)}</span>
+      <span class="place-icon">${icon(PLACE_TYPES[p.type].svg, 20)}</span>
       <div class="info">
         <span class="name">${esc(p.name)}</span>
         <span class="meta">${PLACE_TYPES[p.type].label} · ${fmtDist(p.dist)}</span>
