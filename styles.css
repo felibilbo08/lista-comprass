@@ -943,4 +943,8 @@ select.unit, .add select.unit { padding-right: 20px; }
 .fb-head .link { padding: 4px; display: flex; }
 .fb-item p { margin: 6px 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .fb-meta { font-size: 0.75rem; }
-.fb-empty { text-align: center; padding: 20px 0; }
+.fb-empty { text-align: center; padding: 20px 0; }/* Íconos de línea en Tu opinión y el buzón (en verde el elegido) */
+.fb-kinds button span { color: var(--muted); }
+.fb-kinds button.active span { color: var(--accent); }
+.fb-kind { display: inline-flex; align-items: center; gap: 6px; }
+.fb-kind .ic { color: var(--accent); }
