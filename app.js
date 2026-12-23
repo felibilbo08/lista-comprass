@@ -110,7 +110,7 @@ const allCats = () => [
 const isCategory = (name) => allCats().some((c) => c.name === name);
 const catIcon = (name, size = 16) => icon(allCats().find((c) => c.name === name)?.svg ?? 'bag', size);
 // Subir este número (y el de version.json) en cada publicación
-const APP_VERSION = 56;
+const APP_VERSION = 57;
 
 const categoryOf = (item) => (isCategory(item.category) ? item.category : 'Otros');
 
@@ -826,65 +826,73 @@ function renderGroups() {
   store.set('lastGroup', null);
   updateBadge();
 
-  app.innerHTML = `
+  const has = state.groups.length > 0;
+  // Primera vez: lo principal es unirse a la lista de la familia (así nadie queda solo en una lista propia)
+  app.innerHTML = has ? `
     <header class="top">
       <div class="grow">
         <h1>Mis listas</h1>
         <p class="muted">Hola, ${esc(state.profile?.display_name)}</p>
       </div>
     </header>
-
     <section class="stack">
-      ${state.groups.length
-        ? state.groups.map((g) => {
-            const pending = g.items?.[0]?.count ?? 0;
-            return `
-              <button class="card group-card" data-id="${g.id}">
-                <span class="group-name">${esc(g.name)}</span>
-                <span class="badge ${pending ? '' : 'zero'}">${pending ? `${pending} pendiente${pending === 1 ? '' : 's'}` : 'al día'}</span>
-              </button>`;
-          }).join('')
-        : `<div class="empty">Todavía no estás en ninguna lista.<br>Creá una o unite con el código que te pasaron.</div>`}
+      ${state.groups.map((g) => {
+        const pending = g.items?.[0]?.count ?? 0;
+        return `
+          <button class="card group-card" data-id="${g.id}">
+            <span class="group-name">${esc(g.name)}</span>
+            <span class="badge ${pending ? '' : 'zero'}">${pending ? `${pending} pendiente${pending === 1 ? '' : 's'}` : 'al día'}</span>
+          </button>`;
+      }).join('')}
     </section>
-
-    <form id="create-form" class="card stack">
-      <h2>Nueva lista</h2>
+    <div class="groups-actions">
+      <button class="btn" id="new-group">${icon('plus', 18)} Nueva lista</button>
+      <button class="btn" id="join-group">${icon('users', 18)} Unirme</button>
+    </div>` : `
+    <header class="top">
+      <div class="grow">
+        <h1>Hola, ${esc(state.profile?.display_name)}</h1>
+      </div>
+    </header>
+    <form id="join-form" class="card stack join-first">
+      <span class="join-icon">${icon('users', 28)}</span>
+      <h2>¿Te invitaron a una lista?</h2>
+      <p class="muted">Poné el código que te pasaron</p>
       <div class="row">
-        <input name="name" placeholder="Ej: Familia, Casa, Depto" required maxlength="60" autocomplete="off">
-        <button class="btn primary">Crear</button>
+        <input name="code" placeholder="ABC123" required minlength="6" maxlength="6" autocomplete="off" autocapitalize="characters" class="code-input" aria-label="Código">
+        <button class="btn primary">Unirme</button>
       </div>
     </form>
-
-    <form id="join-form" class="card stack">
-      <h2>Unirme con código</h2>
-      <div class="row">
-        <input name="code" placeholder="ABC123" required minlength="6" maxlength="6" autocomplete="off" autocapitalize="characters" class="code-input">
-        <button class="btn">Unirme</button>
-      </div>
-    </form>`;
+    <button class="link create-own" id="new-group">${icon('plus', 16)} Crear mi propia lista</button>`;
 
   app.querySelectorAll('.group-card').forEach((el) => (el.onclick = () => openGroup(el.dataset.id)));
 
-  const createForm = document.getElementById('create-form');
-  createForm.onsubmit = async (e) => {
-    e.preventDefault();
-    const name = new FormData(createForm).get('name').trim();
-    if (!name) return;
-    const { data, error } = await sb.rpc('create_group', { p_name: name });
-    if (error) return fail(error);
-    await loadGroups();
-    openGroup(data.id);
-  };
-
-  const joinForm = document.getElementById('join-form');
-  joinForm.onsubmit = async (e) => {
-    e.preventDefault();
-    const code = new FormData(joinForm).get('code');
-    const { data, error } = await sb.rpc('join_group', { p_code: code });
+  const join = async (code) => {
+    const { data, error } = await sb.rpc('join_group', { p_code: String(code).trim().toUpperCase() });
     if (error) return fail(error);
     toast('¡Te uniste a la lista!');
     await loadGroups();
     openGroup(data);
+  };
+  const joinForm = document.getElementById('join-form');
+  if (joinForm) joinForm.onsubmit = (e) => {
+    e.preventDefault();
+    join(new FormData(joinForm).get('code'));
+  };
+  document.getElementById('join-group')?.addEventListener('click', async () => {
+    const code = await sheet({ title: 'Unirme a una lista', message: 'Poné el código que te pasaron', input: { placeholder: 'ABC123', minlength: 6, maxlength: 6 }, confirmText: 'Unirme' });
+    if (code?.trim()) join(code);
+  });
+
+  document.getElementById('new-group').onclick = async () => {
+    const name = (await sheet({ title: 'Nueva lista', input: { placeholder: 'Ej: Familia, Casa', minlength: 1, maxlength: 60 }, confirmText: 'Crear' }))?.trim();
+    if (!name) return;
+    const { data, error } = await sb.rpc('create_group', { p_name: name });
+    if (error) return fail(error);
+    await loadGroups();
+    await openGroup(data.id);
+    // Recién creada: se ofrece sumar gente enseguida
+    if (await sheet({ title: '¡Lista creada!', message: '¿Sumás a alguien?', confirmText: 'Invitar', cancelText: 'Más tarde' })) invite();
   };
 }
 
