@@ -951,3 +951,12 @@ select.unit, .add select.unit { padding-right: 20px; }
 .fb-kind .ic { color: var(--accent); }
 .moved-steps { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
 .moved-steps li::marker { color: var(--accent); font-weight: 700; }
+/* Mis listas: acciones abajo y bienvenida para unirse */
+.groups-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.groups-actions .btn { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.join-first { text-align: center; align-items: center; }
+.join-first h2 { margin: 0; }
+.join-first p { margin: 0; }
+.join-first .row { width: 100%; }
+.join-icon { display: flex; width: 56px; height: 56px; border-radius: 50%; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); }
+.create-own { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 4px auto 0; font-weight: 600; }
